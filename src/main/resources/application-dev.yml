@@ -1,0 +1,47 @@
+# DEV profile: local MySQL 8, Swagger UI enabled, DEBUG (FINE) AOP traces, dev-only credentials.
+spring:
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:candidate_db}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=${DB_USE_SSL:false}
+    username: ${DB_USERNAME:candidate_app}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: CandidateHikariPool-Dev
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+
+management:
+  endpoint:
+    health:
+      show-details: when-authorized
+
+logging:
+  level:
+    root: INFO
+    com.example.candidates: ${LOG_LEVEL:DEBUG}
+
+# Local evaluation defaults ONLY — never use these values in production.
+app:
+  env: DEV
+  security:
+    admin:
+      password: ${APP_ADMIN_PASSWORD:admin123}
+    hr:
+      password: ${APP_HR_PASSWORD:hr123}
+    recruiter:
+      password: ${APP_RECRUITER_PASSWORD:recruiter123}
+    interviewer:
+      password: ${APP_INTERVIEWER_PASSWORD:interviewer123}

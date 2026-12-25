@@ -1,0 +1,92 @@
+spring:
+  application:
+    name: candidate-management
+
+  # Automatically loads a local .env file if present (never commit real .env files).
+  config:
+    import: optional:file:.env[.properties]
+
+  # Switch environment via APP_ENV (DEV | TEST | PROD | PRODUCTION).
+  profiles:
+    active: ${APP_ENV:dev}
+    group:
+      DEV: dev
+      Dev: dev
+      TEST: test
+      Test: test
+      PROD: prod
+      Prod: prod
+      PRODUCTION: prod
+      Production: prod
+      production: prod
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+        format_sql: false
+        default_batch_fetch_size: 50
+
+  cache:
+    type: simple
+    cache-names:
+      - skills
+      - departments
+      - candidates
+      - departmentHistory
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  compression:
+    enabled: true
+    mime-types: application/json,application/problem+json
+    min-response-size: 1024
+  error:
+    include-message: never
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  file:
+    path: ${LOG_PATH:logs}
+  aop:
+    slow-threshold-ms: ${LOG_SLOW_THRESHOLD_MS:500}
+  level:
+    root: INFO
+    com.example.candidates: ${LOG_LEVEL:INFO}
+
+app:
+  cache:
+    candidates-max-size: ${CACHE_CANDIDATES_MAX_SIZE:5000}
+    candidates-ttl: ${CACHE_CANDIDATES_TTL:5m}
+    department-history-max-size: ${CACHE_DEPT_HISTORY_MAX_SIZE:5000}
+    department-history-ttl: ${CACHE_DEPT_HISTORY_TTL:10m}
+    catalog-max-size: ${CACHE_CATALOG_MAX_SIZE:100}
+    catalog-ttl: ${CACHE_CATALOG_TTL:1h}

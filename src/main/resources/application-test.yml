@@ -1,0 +1,37 @@
+# TEST profile: self-contained H2 (MODE=MySQL) running the exact same V1-V4 Flyway migrations.
+# Can be run via Maven tests OR standalone: APP_ENV=TEST ./mvnw spring-boot:run
+spring:
+  datasource:
+    url: ${TEST_DB_URL:jdbc:h2:mem:candidate_test_db;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    driver-class-name: org.h2.Driver
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+
+logging:
+  level:
+    root: WARN
+    com.example.candidates: ${LOG_LEVEL:INFO}
+
+app:
+  env: TEST
+  security:
+    admin:
+      password: ${APP_ADMIN_PASSWORD:test-admin-pw}
+    hr:
+      password: ${APP_HR_PASSWORD:test-hr-pw}
+    recruiter:
+      password: ${APP_RECRUITER_PASSWORD:test-recruiter-pw}
+    interviewer:
+      password: ${APP_INTERVIEWER_PASSWORD:test-interviewer-pw}

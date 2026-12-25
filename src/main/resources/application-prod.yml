@@ -1,0 +1,44 @@
+# PROD profile: strict TLS, no default passwords, Swagger UI disabled, larger pool, INFO logs.
+# Startup fails fast via ProductionSecurityValidator if required secrets are missing or weak.
+spring:
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:candidate_db}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=UTC&useSSL=${DB_USE_SSL:true}&requireSSL=${DB_REQUIRE_SSL:true}
+    username: ${DB_USERNAME:}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: CandidateHikariPool-Prod
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
+      minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      connection-timeout: 15000
+      idle-timeout: 300000
+      max-lifetime: 1800000
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: WARN
+    com.example.candidates: ${LOG_LEVEL:INFO}
+
+# No fallback demo passwords in production — all must be supplied via env vars / secret manager.
+app:
+  env: PRODUCTION
+  security:
+    admin:
+      password: ${APP_ADMIN_PASSWORD:}
+    hr:
+      password: ${APP_HR_PASSWORD:}
+    recruiter:
+      password: ${APP_RECRUITER_PASSWORD:}
+    interviewer:
+      password: ${APP_INTERVIEWER_PASSWORD:}
