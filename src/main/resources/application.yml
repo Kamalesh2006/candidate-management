@@ -85,6 +85,14 @@ logging:
     com.example.candidates: ${LOG_LEVEL:INFO}
 
 app:
+  # Retention purge for soft-deleted (archived) candidates.
+  # Default: weekly (Sunday 02:00 UTC), purging candidates archived > 30 days ago.
+  # For monthly cleanup, set CLEANUP_CRON="0 0 2 1 * *".
+  cleanup:
+    enabled: ${CLEANUP_ENABLED:true}
+    cron: ${CLEANUP_CRON:0 0 2 * * SUN}
+    retention-days: ${CLEANUP_RETENTION_DAYS:30}
+    batch-size: ${CLEANUP_BATCH_SIZE:100}
   cache:
     candidates-max-size: ${CACHE_CANDIDATES_MAX_SIZE:5000}
     candidates-ttl: ${CACHE_CANDIDATES_TTL:5m}

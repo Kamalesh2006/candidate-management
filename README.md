@@ -155,6 +155,15 @@ All `/api/v1/**` endpoints require authentication (`HTTP Basic` for local evalua
 
 ---
 
+## Scheduled Archive Cleanup (Retention Purge)
+
+- Soft-deleting a candidate (`DELETE /api/v1/candidates/{id}`) marks `is_archived = true` and records `archived_at` — so `HR`/`ADMIN` can **restore** accidentally deleted records (`POST .../restore`) during the retention window (**30 days** default).
+- [ArchivedCandidateCleanupJob.java](./src/main/java/com/example/candidates/service/ArchivedCandidateCleanupJob.java) runs **weekly** (`0 0 2 * * SUN` UTC; override with `CLEANUP_CRON="0 0 2 1 * *"` for monthly) and permanently deletes **only** rows where `is_archived = true AND archived_at < now - retentionDays`, in small batched transactions (`CLEANUP_BATCH_SIZE=100`). Child rows cascade-delete via `ON DELETE CASCADE`.
+- Controlled via `CLEANUP_ENABLED` (disabled in `TEST` profile for deterministic tests), `CLEANUP_RETENTION_DAYS`, `CLEANUP_CRON`, and `CLEANUP_BATCH_SIZE`.
+- **Multi-instance note:** plain `@Scheduled` executes on every instance behind a load balancer; in multi-node production deployments, guard it with ShedLock (DB lock) or run it as a single Kubernetes CronJob.
+
+---
+
 ## Environment Profiles (`APP_ENV`)
 
 Switch environments cleanly via `.env` (auto-loaded via `spring.config.import: optional:file:.env[.properties]`) or shell environment variables. Templates are provided in [.env.dev.example](./.env.dev.example), [.env.test.example](./.env.test.example), and [.env.prod.example](./.env.prod.example).

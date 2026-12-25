@@ -26,6 +26,8 @@ logging:
 
 app:
   env: TEST
+  cleanup:
+    enabled: false
   security:
     admin:
       password: ${APP_ADMIN_PASSWORD:test-admin-pw}
