@@ -2,9 +2,9 @@ package com.example.candidates.dto.candidate;
 
 import com.example.candidates.dto.department.DepartmentResponse;
 
-import com.example.candidates.domain.Candidate;
-import com.example.candidates.domain.CandidateStatus;
-import com.example.candidates.domain.Skill;
+import com.example.candidates.domain.candidate.Candidate;
+import com.example.candidates.domain.candidate.CandidateStatus;
+import com.example.candidates.domain.skill.Skill;
 
 import java.math.BigDecimal;
 import java.time.Instant;

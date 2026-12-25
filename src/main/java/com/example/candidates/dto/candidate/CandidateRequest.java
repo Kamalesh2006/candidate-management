@@ -1,7 +1,7 @@
 package com.example.candidates.dto.candidate;
 
-import com.example.candidates.domain.CandidateStatus;
-import com.example.candidates.validation.ValidPhone;
+import com.example.candidates.domain.candidate.CandidateStatus;
+import com.example.candidates.validation.phone.ValidPhone;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;

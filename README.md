@@ -149,8 +149,8 @@ All `/api/v1/**` endpoints require authentication (`HTTP Basic` for local evalua
 
 ## Non-Invasive Logging (Spring AOP + MDC + Logback)
 
-- [LoggingAspect.java](./src/main/java/com/example/candidates/config/LoggingAspect.java) uses `DEBUG` (`FINE`) for method/repository traces, `INFO` for concise request outcomes, `WARN` for expected `400`/`403`/`404`/`409` errors and slow calls, and `ERROR` (`SEVERE`) only for unexpected server failures.
-- Strictly excludes/redacts candidate PII (names, emails, phones, addresses, salaries, notes, raw search/filter strings) and attaches a sanitized `X-Request-Id` correlation header via [RequestCorrelationFilter.java](./src/main/java/com/example/candidates/config/RequestCorrelationFilter.java).
+- [LoggingAspect.java](./src/main/java/com/example/candidates/config/logging/LoggingAspect.java) uses `DEBUG` (`FINE`) for method/repository traces, `INFO` for concise request outcomes, `WARN` for expected `400`/`403`/`404`/`409` errors and slow calls, and `ERROR` (`SEVERE`) only for unexpected server failures.
+- Strictly excludes/redacts candidate PII (names, emails, phones, addresses, salaries, notes, raw search/filter strings) and attaches a sanitized `X-Request-Id` correlation header via [RequestCorrelationFilter.java](./src/main/java/com/example/candidates/config/logging/RequestCorrelationFilter.java).
 - Rolling log files are written to `logs/candidate-management.log` and `logs/candidate-management-error.log`.
 
 ---
@@ -158,7 +158,7 @@ All `/api/v1/**` endpoints require authentication (`HTTP Basic` for local evalua
 ## Scheduled Archive Cleanup (Retention Purge)
 
 - Soft-deleting a candidate (`DELETE /api/v1/candidates/{id}`) marks `is_archived = true` and records `archived_at` — so `HR`/`ADMIN` can **restore** accidentally deleted records (`POST .../restore`) during the retention window (**30 days** default).
-- [ArchivedCandidateCleanupJob.java](./src/main/java/com/example/candidates/service/ArchivedCandidateCleanupJob.java) runs **weekly** (`0 0 2 * * SUN` UTC; override with `CLEANUP_CRON="0 0 2 1 * *"` for monthly) and permanently deletes **only** rows where `is_archived = true AND archived_at < now - retentionDays`, in small batched transactions (`CLEANUP_BATCH_SIZE=100`). Child rows cascade-delete via `ON DELETE CASCADE`.
+- [ArchivedCandidateCleanupJob.java](./src/main/java/com/example/candidates/service/scheduler/ArchivedCandidateCleanupJob.java) runs **weekly** (`0 0 2 * * SUN` UTC; override with `CLEANUP_CRON="0 0 2 1 * *"` for monthly) and permanently deletes **only** rows where `is_archived = true AND archived_at < now - retentionDays`, in small batched transactions (`CLEANUP_BATCH_SIZE=100`). Child rows cascade-delete via `ON DELETE CASCADE`.
 - Controlled via `CLEANUP_ENABLED` (disabled in `TEST` profile for deterministic tests), `CLEANUP_RETENTION_DAYS`, `CLEANUP_CRON`, and `CLEANUP_BATCH_SIZE`.
 - **Multi-instance note:** plain `@Scheduled` executes on every instance behind a load balancer; in multi-node production deployments, guard it with ShedLock (DB lock) or run it as a single Kubernetes CronJob.
 
@@ -172,7 +172,7 @@ Switch environments cleanly via `.env` (auto-loaded via `spring.config.import: o
 |---|---|---|
 | `DEV` *(default)* | `dev` | Local MySQL 8, Swagger UI enabled, `DEBUG` (`FINE`) AOP traces, dev-only credentials |
 | `TEST` | `test` | Self-contained H2 (`MODE=MySQL`) with `V1`–`V4` Flyway migrations, Swagger UI enabled |
-| `PROD` / `Production` / `PRODUCTION` | `prod` | MySQL 8 with TLS enforced, Swagger UI & `/v3/api-docs` disabled, larger pool (`20`/`5`), `INFO` logs, and [ProductionSecurityValidator.java](./src/main/java/com/example/candidates/config/ProductionSecurityValidator.java) fails fast if DB/role secrets are missing, `< 12` chars, or set to demo passwords |
+| `PROD` / `Production` / `PRODUCTION` | `prod` | MySQL 8 with TLS enforced, Swagger UI & `/v3/api-docs` disabled, larger pool (`20`/`5`), `INFO` logs, and [ProductionSecurityValidator.java](./src/main/java/com/example/candidates/config/security/ProductionSecurityValidator.java) fails fast if DB/role secrets are missing, `< 12` chars, or set to demo passwords |
 
 ---
 

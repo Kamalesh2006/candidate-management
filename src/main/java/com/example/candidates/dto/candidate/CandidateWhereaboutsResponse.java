@@ -1,7 +1,7 @@
 package com.example.candidates.dto.candidate;
 
-import com.example.candidates.domain.CandidateWhereabouts;
-import com.example.candidates.domain.WorkMode;
+import com.example.candidates.domain.candidate.CandidateWhereabouts;
+import com.example.candidates.domain.candidate.WorkMode;
 
 import java.time.Instant;
 

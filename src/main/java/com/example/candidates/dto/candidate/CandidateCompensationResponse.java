@@ -1,6 +1,6 @@
 package com.example.candidates.dto.candidate;
 
-import com.example.candidates.domain.CandidateCompensation;
+import com.example.candidates.domain.candidate.CandidateCompensation;
 
 import java.math.BigDecimal;
 import java.time.Instant;

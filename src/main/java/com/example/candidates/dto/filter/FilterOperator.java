@@ -1,6 +1,6 @@
 package com.example.candidates.dto.filter;
 
-import com.example.candidates.exception.InvalidRequestException;
+import com.example.candidates.exception.domain.InvalidRequestException;
 import com.fasterxml.jackson.annotation.JsonCreator;
 
 import java.util.Locale;

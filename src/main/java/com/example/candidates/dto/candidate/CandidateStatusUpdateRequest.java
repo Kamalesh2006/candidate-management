@@ -1,6 +1,6 @@
 package com.example.candidates.dto.candidate;
 
-import com.example.candidates.domain.CandidateStatus;
+import com.example.candidates.domain.candidate.CandidateStatus;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 

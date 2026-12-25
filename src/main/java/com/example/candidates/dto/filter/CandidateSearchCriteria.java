@@ -1,6 +1,6 @@
 package com.example.candidates.dto.filter;
 
-import com.example.candidates.domain.CandidateStatus;
+import com.example.candidates.domain.candidate.CandidateStatus;
 
 import java.math.BigDecimal;
 import java.util.List;

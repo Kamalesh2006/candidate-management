@@ -1,6 +1,6 @@
 package com.example.candidates.dto.department;
 
-import com.example.candidates.domain.CandidateDepartmentHistory;
+import com.example.candidates.domain.department.CandidateDepartmentHistory;
 
 import java.time.LocalDate;
 

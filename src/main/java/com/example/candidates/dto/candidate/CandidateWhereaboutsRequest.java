@@ -1,6 +1,6 @@
 package com.example.candidates.dto.candidate;
 
-import com.example.candidates.domain.WorkMode;
+import com.example.candidates.domain.candidate.WorkMode;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 

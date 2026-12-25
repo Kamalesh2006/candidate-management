@@ -1,6 +1,6 @@
 package com.example.candidates.dto.department;
 
-import com.example.candidates.domain.Department;
+import com.example.candidates.domain.department.Department;
 
 public record DepartmentResponse(
         Long id,
