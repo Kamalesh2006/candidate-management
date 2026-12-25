@@ -4,12 +4,12 @@ import com.example.candidates.domain.Candidate;
 import com.example.candidates.domain.CandidateStatus;
 import com.example.candidates.domain.Department;
 import com.example.candidates.domain.Skill;
-import com.example.candidates.dto.CandidateRequest;
-import com.example.candidates.dto.CandidateResponse;
-import com.example.candidates.dto.CandidateSearchCriteria;
-import com.example.candidates.dto.FilterCondition;
-import com.example.candidates.dto.FilterOperator;
-import com.example.candidates.dto.SkillMatchMode;
+import com.example.candidates.dto.candidate.CandidateRequest;
+import com.example.candidates.dto.candidate.CandidateResponse;
+import com.example.candidates.dto.filter.CandidateSearchCriteria;
+import com.example.candidates.dto.filter.FilterCondition;
+import com.example.candidates.dto.filter.FilterOperator;
+import com.example.candidates.dto.filter.SkillMatchMode;
 import com.example.candidates.exception.DuplicateResourceException;
 import com.example.candidates.exception.InvalidRequestException;
 import com.example.candidates.exception.ResourceNotFoundException;
@@ -246,6 +246,24 @@ class CandidateServiceTest {
         assertThat(parsed).hasSize(2);
         assertThat(parsed.get(0).value()).isEqualTo("2026-12-01T00:00:00Z");
         assertThat(parsed.get(1).value()).isEqualTo("ENG,PLATFORM");
+    }
+
+    @Test
+    void parseFilterByParamsSupportsJsonArrayAndFilterByAlias() {
+        var parsed = candidateService.parseFilterByParams(new String[]{
+                "[{\"filterBy\":\"Department\",\"operation\":\"IN\",\"value\":[\"ENG\",\"PLATFORM\"]},"
+                        + "{\"columnName\":\"status\",\"operation\":\"=\",\"value\":\"INTERVIEW\"}]"
+        });
+
+        assertThat(parsed).hasSize(2);
+        assertThat(parsed.get(0).columnName()).isEqualTo("Department");
+        assertThat(parsed.get(0).operation()).isEqualTo(FilterOperator.IN);
+        assertThat(parsed.get(1).columnName()).isEqualTo("status");
+        assertThat(parsed.get(1).operation()).isEqualTo(FilterOperator.EQ);
+
+        assertThatThrownBy(() -> candidateService.parseFilterByParams(new String[]{"[{broken json"}))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("Invalid JSON array");
     }
 
     private void authenticateAs(String role) {

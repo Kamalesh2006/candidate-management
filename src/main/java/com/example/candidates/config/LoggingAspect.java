@@ -1,12 +1,12 @@
 package com.example.candidates.config;
 
-import com.example.candidates.dto.CandidateCompensationRequest;
-import com.example.candidates.dto.CandidateRequest;
-import com.example.candidates.dto.CandidateSearchCriteria;
-import com.example.candidates.dto.CandidateSearchRequest;
-import com.example.candidates.dto.CandidateStatusUpdateRequest;
-import com.example.candidates.dto.CandidateWhereaboutsRequest;
-import com.example.candidates.dto.DepartmentTransferRequest;
+import com.example.candidates.dto.candidate.CandidateCompensationRequest;
+import com.example.candidates.dto.candidate.CandidateRequest;
+import com.example.candidates.dto.filter.CandidateSearchCriteria;
+import com.example.candidates.dto.filter.CandidateSearchRequest;
+import com.example.candidates.dto.candidate.CandidateStatusUpdateRequest;
+import com.example.candidates.dto.candidate.CandidateWhereaboutsRequest;
+import com.example.candidates.dto.department.DepartmentTransferRequest;
 import com.example.candidates.exception.DuplicateResourceException;
 import com.example.candidates.exception.InvalidRequestException;
 import com.example.candidates.exception.ResourceNotFoundException;
@@ -146,12 +146,13 @@ public class LoggingAspect {
     }
 
     private void logControllerFailure(String signature, long elapsedMs, Throwable ex) {
-        if (isExpectedClientException(ex)) {
-            log.warn("REQ   {} outcome=CLIENT_ERROR duration={}ms exception={} detail={}",
-                    signature, elapsedMs, ex.getClass().getSimpleName(), redactSensitive(ex.getMessage()));
-        } else {
-            log.error("REQ   {} outcome=SERVER_ERROR duration={}ms exception={}",
-                    signature, elapsedMs, ex.getClass().getSimpleName(), ex);
+        // Authoritative WARN/ERROR logging happens once inside GlobalExceptionHandler.
+        if (log.isDebugEnabled()) {
+            log.debug("REQ   {} outcome={} duration={}ms exception={}",
+                    signature,
+                    isExpectedClientException(ex) ? "CLIENT_ERROR" : "SERVER_ERROR",
+                    elapsedMs,
+                    ex.getClass().getSimpleName());
         }
     }
 
@@ -254,7 +255,8 @@ public class LoggingAspect {
         return arg.getClass().getSimpleName();
     }
 
-    static String redactSensitive(String rawMessage) {
+    // Make public so GlobalExceptionHandler can reuse the same email/phone/CRLF redactor.
+    public static String redactSensitive(String rawMessage) {
         if (rawMessage == null || rawMessage.isBlank()) {
             return "n/a";
         }

@@ -128,7 +128,7 @@ class LoggingAspectIntegrationTest {
         assertThat(output.getAll())
                 .contains("[req-missing-404]")
                 .contains("WARN")
-                .contains("REQ   CandidateController.getById() outcome=CLIENT_ERROR")
+                .contains("API_ERROR code=404")
                 .contains("ResourceNotFoundException")
                 .doesNotContain("SERVER_ERROR")
                 .doesNotContain("] ERROR ");

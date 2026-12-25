@@ -1,19 +1,19 @@
 package com.example.candidates.controller;
 
 import com.example.candidates.domain.CandidateStatus;
-import com.example.candidates.dto.CandidateRequest;
-import com.example.candidates.dto.CandidateResponse;
-import com.example.candidates.dto.CandidateSearchCriteria;
-import com.example.candidates.dto.CandidateSearchRequest;
-import com.example.candidates.dto.CandidateStatusUpdateRequest;
-import com.example.candidates.dto.CursorPageResponse;
-import com.example.candidates.dto.FilterCondition;
-import com.example.candidates.dto.PageResponse;
-import com.example.candidates.dto.SkillMatchMode;
+import com.example.candidates.dto.candidate.CandidateRequest;
+import com.example.candidates.dto.candidate.CandidateResponse;
+import com.example.candidates.dto.filter.CandidateSearchCriteria;
+import com.example.candidates.dto.filter.CandidateSearchRequest;
+import com.example.candidates.dto.candidate.CandidateStatusUpdateRequest;
+import com.example.candidates.dto.common.CursorPageResponse;
+import com.example.candidates.dto.filter.FilterCondition;
+import com.example.candidates.dto.common.PageResponse;
 import com.example.candidates.service.CandidateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -31,7 +31,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
-import java.math.BigDecimal;
 import java.net.URI;
 import java.util.List;
 import java.util.Set;
@@ -59,8 +58,12 @@ public class CandidateController {
         return ResponseEntity.created(location).body(created);
     }
 
+    @Deprecated
     @GetMapping("/candidates/cursor")
-    @Operation(summary = "Keyset (cursor) pagination over active candidates for large datasets")
+    @Operation(
+            summary = "Deprecated alias for cursor pagination (use GET /api/v1/candidates?cursor=... instead)",
+            deprecated = true
+    )
     public CursorPageResponse<CandidateResponse> listByCursor(
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int size
@@ -79,52 +82,48 @@ public class CandidateController {
 
     @GetMapping("/candidates")
     @Operation(
-            summary = "Search and filter candidates with pagination, sorting, and optional filterBy expressions",
+            summary = "List, search, filter (via filterBy JSON array), sort, and paginate candidates",
             parameters = {
                     @Parameter(
                             name = "filterBy",
                             in = ParameterIn.QUERY,
-                            description = "Repeatable filter expression 'columnName:operation:value' "
-                                    + "(ops: =, !=, contains, in, >, >=, <, <=). "
-                                    + "Example: status:in:INTERVIEW,OFFERED"
+                            description = "JSON array of filter conditions (also accepts single JSON object or compact 'columnName:operation:value'). "
+                                    + "Keys: columnName (or filterBy/field), operation (=, !=, contains, in, >, >=, <, <=), value. "
+                                    + "Columns: status, department (currentDepartment), previousDepartment, skills, city, "
+                                    + "country, workMode, yearsExperience, currentTitle, currentCompany, email, firstName, lastName, "
+                                    + "archived, plus HR/ADMIN-only expectedSalary, currentSalary, addressLine, postalCode.",
+                            example = "[{\"filterBy\":\"department\",\"operation\":\"IN\",\"value\":[\"ENG\",\"PLATFORM\"]}]",
+                            schema = @Schema(type = "string")
                     )
             }
     )
     public PageResponse<CandidateResponse> search(
             @RequestParam(name = "q", required = false) String query,
-            @RequestParam(name = "status", required = false) Set<CandidateStatus> statuses,
-            @RequestParam(required = false) String location,
-            @RequestParam(required = false) BigDecimal minExperience,
-            @RequestParam(required = false) BigDecimal maxExperience,
-            @RequestParam(required = false) BigDecimal minSalary,
-            @RequestParam(required = false) BigDecimal maxSalary,
-            @RequestParam(name = "skill", required = false) List<String> skills,
-            @RequestParam(defaultValue = "ALL") SkillMatchMode skillMatch,
             HttpServletRequest servletRequest,
-            @RequestParam(defaultValue = "false") boolean includeArchived,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "updatedAt") String sortBy,
             @RequestParam(defaultValue = "desc") String sortDir
     ) {
-        // Read raw parameter values so commas inside 'filterBy=status:in:INTERVIEW,OFFERED' are not split by Spring.
+        // Read raw parameter values so commas inside JSON arrays or IN values are never split by Spring.
         List<FilterCondition> dynamicFilters = candidateService.parseFilterByParams(
                 servletRequest.getParameterValues("filterBy")
         );
         CandidateSearchCriteria criteria = new CandidateSearchCriteria(
                 query,
-                statuses,
-                location,
-                minExperience,
-                maxExperience,
-                minSalary,
-                maxSalary,
-                skills,
-                skillMatch,
-                includeArchived,
+                Set.of(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                List.of(),
+                null,
+                false,
                 dynamicFilters
         );
-        return candidateService.search(criteria, page, size, sortBy, sortDir);
+        return candidateService.search(criteria, page, size, sortBy, sortDir, cursor);
     }
 
     @PostMapping("/candidates/search")

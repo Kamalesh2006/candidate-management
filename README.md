@@ -118,9 +118,9 @@ All `/api/v1/**` endpoints require authentication (`HTTP Basic` for local evalua
 |---|---|---|---|
 | `POST` | `/api/v1/candidates` | `RECRUITER`, `HR`, `ADMIN` | Create core candidate + skills + initial department history |
 | `GET` | `/api/v1/candidates/{id}` | All authenticated | View core candidate (no salary or street address) |
-| `GET` | `/api/v1/candidates` | All authenticated | Search, repeatable `filterBy`, flat filters, sort, offset paging |
-| `POST` | `/api/v1/candidates/search` | All authenticated | Structured JSON `filterBy` (`=`, `!=`, `contains`, `in`, `>`, `>=`, `<`, `<=`), multi-sort, paging |
-| `GET` | `/api/v1/candidates/cursor` | All authenticated | O(log N) keyset (cursor) pagination for large datasets |
+| `GET` | `/api/v1/candidates` | All authenticated | Search, repeatable `filterBy`, flat filters, sort, **offset or `cursor` paging** |
+| `POST` | `/api/v1/candidates/search` | All authenticated | Structured JSON `filterBy` (`=`, `!=`, `contains`, `in`, `>`, `>=`, `<`, `<=`), sort, **offset or `cursor` paging** |
+| `GET` | `/api/v1/candidates/cursor` *(deprecated)* | All authenticated | Backwards-compatible alias for `GET /api/v1/candidates?cursor=...` |
 | `PUT` | `/api/v1/candidates/{id}` | `RECRUITER`, `HR`, `ADMIN` | Update core profile, department, and skills |
 | `PATCH` | `/api/v1/candidates/{id}/status` | `RECRUITER`, `HR`, `ADMIN` | Update pipeline status (supports `expectedVersion`) |
 | `DELETE` | `/api/v1/candidates/{id}` | `HR`, `ADMIN` | Soft-delete (archive) a candidate |
@@ -133,9 +133,16 @@ All `/api/v1/**` endpoints require authentication (`HTTP Basic` for local evalua
 | `POST` | `/api/v1/departments` | `HR`, `ADMIN` | Create department |
 | `GET` | `/api/v1/skills` | All authenticated | Cached list of registered skills |
 
+### `GET /api/v1/candidates` Parameters
+- `q` — optional keyword search
+- `filterBy` — JSON array of filter conditions (also accepts a single JSON object or compact `columnName:operation:value`). Example:
+  `[{"filterBy":"Department","operation":"IN","value":["ENG","PLATFORM"]},{"filterBy":"status","operation":"=","value":"INTERVIEW"}]`
+- `page` (default `0`), `size` (default `20`), `cursor` (optional keyset bookmark), `sortBy` (default `updatedAt`), `sortDir` (default `desc`)
+
 ### `filterBy` Supported Columns & Operators
+- **Keys accepted:** `columnName`, `filterBy`, `column`, or `field`
 - **Operators:** `=` (`eq`), `!=` (`neq`), `contains`, `in`, `>` (`gt`), `>=` (`gte`), `<` (`lt`), `<=` (`lte`)
-- **Columns** (`camelCase` or `snake_case`): `id`, `firstName`, `lastName`, `email`, `phone`, `currentTitle`, `currentCompany`, `yearsExperience`, `status`, `notes`, `archived`, `createdAt`, `updatedAt`, `skills`, `currentDepartment`, `previousDepartment`, `city`, `country`, `workMode`
+- **Columns** (`camelCase` or `snake_case`): `id`, `firstName`, `lastName`, `email`, `phone`, `currentTitle`, `currentCompany`, `yearsExperience`, `status`, `notes`, `archived`, `createdAt`, `updatedAt`, `skills`, `department` / `currentDepartment`, `previousDepartment`, `city` / `location`, `country`, `workMode`
 - **HR/ADMIN-only columns:** `expectedSalary`, `currentSalary`, `addressLine`, `postalCode`
 
 ---

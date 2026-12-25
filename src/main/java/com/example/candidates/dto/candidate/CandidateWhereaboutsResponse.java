@@ -1,4 +1,4 @@
-package com.example.candidates.dto;
+package com.example.candidates.dto.candidate;
 
 import com.example.candidates.domain.CandidateWhereabouts;
 import com.example.candidates.domain.WorkMode;

@@ -166,9 +166,18 @@ java -jar target/candidate-management-1.0.0.jar
 curl -u hr:hr123 "http://localhost:8080/api/v1/candidates?page=0&size=10&sortBy=updatedAt&sortDir=desc"
 ```
 
-### Keyset (cursor) pagination (recommended for large datasets)
+### Unified JSON `filterBy` + cursor pagination (`GET` or `POST /search`)
 ```bash
-curl -u hr:hr123 "http://localhost:8080/api/v1/candidates/cursor?size=5"
+# Filter by Department IN + sort + size; grab 'nextCursor' from the response:
+curl -G -u hr:hr123 "http://localhost:8080/api/v1/candidates" \
+  --data-urlencode 'filterBy=[{"filterBy":"Department","operation":"IN","value":["ENG","PLATFORM"]}]' \
+  --data-urlencode "sortBy=yearsExperience" --data-urlencode "sortDir=desc" --data-urlencode "size=2"
+
+# Pass nextCursor back with the SAME sortBy/sortDir to skip COUNT(*) and OFFSET:
+curl -G -u hr:hr123 "http://localhost:8080/api/v1/candidates" \
+  --data-urlencode 'filterBy=[{"filterBy":"Department","operation":"IN","value":["ENG","PLATFORM"]}]' \
+  --data-urlencode "sortBy=yearsExperience" --data-urlencode "sortDir=desc" --data-urlencode "size=2" \
+  --data-urlencode "cursor=<nextCursor>"
 ```
 
 ### Segregated RBAC checks (`403` for recruiter on salary, redacted address)
@@ -178,7 +187,8 @@ curl -u recruiter:recruiter123 "http://localhost:8080/api/v1/candidates/1/wherea
 
 # Returns 403 Forbidden for recruiter:
 curl -i -u recruiter:recruiter123 "http://localhost:8080/api/v1/candidates/1/compensation"
-curl -i -u recruiter:recruiter123 "http://localhost:8080/api/v1/candidates?minSalary=2000000"
+curl -i -G -u recruiter:recruiter123 "http://localhost:8080/api/v1/candidates" \
+  --data-urlencode 'filterBy=[{"filterBy":"expectedSalary","operation":">=","value":2000000}]'
 
 # Allowed for HR:
 curl -u hr:hr123 "http://localhost:8080/api/v1/candidates/1/compensation"

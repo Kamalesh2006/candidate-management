@@ -8,10 +8,10 @@ import com.example.candidates.domain.CandidateWhereabouts;
 import com.example.candidates.domain.Department;
 import com.example.candidates.domain.Skill;
 import com.example.candidates.domain.WorkMode;
-import com.example.candidates.dto.CandidateSearchCriteria;
-import com.example.candidates.dto.FilterCondition;
-import com.example.candidates.dto.FilterOperator;
-import com.example.candidates.dto.SkillMatchMode;
+import com.example.candidates.dto.filter.CandidateSearchCriteria;
+import com.example.candidates.dto.filter.FilterCondition;
+import com.example.candidates.dto.filter.FilterOperator;
+import com.example.candidates.dto.filter.SkillMatchMode;
 import com.example.candidates.exception.InvalidRequestException;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -22,6 +22,7 @@ import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
@@ -38,7 +39,7 @@ import java.util.function.Function;
 /**
  * Dynamic, type-safe JPA Specifications spanning segregated tables (whereabouts,
  * compensation, departments, department history, and skills) via correlated EXISTS
- * subqueries so SQL pagination and COUNT(*) remain exact without duplicate rows.
+ * subqueries, plus composable keyset (cursor) pagination predicates.
  */
 public final class CandidateSpecifications {
 
@@ -72,7 +73,7 @@ public final class CandidateSpecifications {
 
             if (hasText(criteria.location())) {
                 predicates.add(whereaboutsStringSubquery(
-                        root, query, cb, "city", FilterOperator.CONTAINS, criteria.location(), true
+                        root, query, cb, "city", FilterOperator.CONTAINS, criteria.location()
                 ));
             }
 
@@ -114,6 +115,66 @@ public final class CandidateSpecifications {
         };
     }
 
+    /**
+     * Keyset predicate seeking strictly past (sortValue, id) in the requested sort direction.
+     * Pairs with a matching primary + id ORDER BY so cursor pagination works alongside any
+     * combination of search and filterBy predicates without O(N) OFFSET scans.
+     */
+    public static Specification<Candidate> afterCursor(
+            String sortField,
+            Sort.Direction direction,
+            String rawSortValue,
+            Long cursorId
+    ) {
+        return (root, query, cb) -> {
+            Predicate tieBreak = direction == Sort.Direction.DESC
+                    ? cb.lessThan(root.get("id"), cursorId)
+                    : cb.greaterThan(root.get("id"), cursorId);
+
+            if ("id".equals(sortField)) {
+                return tieBreak;
+            }
+            return switch (sortField) {
+                case "updatedAt", "createdAt" -> buildKeysetPredicate(
+                        root.<Instant>get(sortField),
+                        parseInstant(rawSortValue, CandidateFilterField.resolve(sortField)),
+                        direction, tieBreak, cb
+                );
+                case "yearsExperience" -> buildKeysetPredicate(
+                        root.<BigDecimal>get(sortField),
+                        parseDecimal(rawSortValue, CandidateFilterField.resolve(sortField)),
+                        direction, tieBreak, cb
+                );
+                case "status" -> buildKeysetPredicate(
+                        root.<CandidateStatus>get(sortField),
+                        parseStatus(rawSortValue),
+                        direction, tieBreak, cb
+                );
+                case "firstName", "lastName", "email" -> buildKeysetPredicate(
+                        root.<String>get(sortField),
+                        rawSortValue,
+                        direction, tieBreak, cb
+                );
+                default -> throw new InvalidRequestException(
+                        "Cursor pagination is not supported for sort field '" + sortField + "'."
+                );
+            };
+        };
+    }
+
+    private static <T extends Comparable<? super T>> Predicate buildKeysetPredicate(
+            Path<T> path,
+            T cursorValue,
+            Sort.Direction direction,
+            Predicate idTieBreak,
+            CriteriaBuilder cb
+    ) {
+        Predicate primaryCompare = direction == Sort.Direction.DESC
+                ? cb.lessThan(path, cursorValue)
+                : cb.greaterThan(path, cursorValue);
+        return cb.or(primaryCompare, cb.and(cb.equal(path, cursorValue), idTieBreak));
+    }
+
     private static Predicate buildDynamicPredicate(
             Root<Candidate> root,
             CriteriaQuery<?> query,
@@ -152,7 +213,7 @@ public final class CandidateSpecifications {
             case CURRENT_DEPARTMENT -> buildCurrentDepartmentPredicate(root, cb, op, condition.value());
             case PREVIOUS_DEPARTMENT -> buildPreviousDepartmentPredicate(root, query, cb, op, condition.value());
             case WHEREABOUTS_STRING -> whereaboutsStringSubquery(
-                    root, query, cb, field.getAttributeName(), op, condition.value(), field.isNullable()
+                    root, query, cb, field.getAttributeName(), op, condition.value()
             );
             case WORK_MODE -> whereaboutsWorkModeSubquery(root, query, cb, op, condition.value());
             case COMPENSATION_DECIMAL -> compensationFilterSubquery(root, query, cb, field, op, condition.value());
@@ -206,10 +267,8 @@ public final class CandidateSpecifications {
             Object rawValue
     ) {
         return switch (op) {
-            case EQ -> cb.exists(previousDeptSubquery(root, query, cb, op, rawValue));
+            case EQ, CONTAINS, IN -> cb.exists(previousDeptSubquery(root, query, cb, op, rawValue));
             case NEQ -> cb.not(cb.exists(previousDeptSubquery(root, query, cb, FilterOperator.EQ, rawValue)));
-            case CONTAINS -> cb.exists(previousDeptSubquery(root, query, cb, op, rawValue));
-            case IN -> cb.exists(previousDeptSubquery(root, query, cb, op, rawValue));
             default -> throw unsupportedOperator(op, CandidateFilterField.PREVIOUS_DEPARTMENT);
         };
     }
@@ -248,7 +307,6 @@ public final class CandidateSpecifications {
             default -> throw unsupportedOperator(op, CandidateFilterField.PREVIOUS_DEPARTMENT);
         };
 
-        // endDate IS NOT NULL identifies historical/previous department assignments.
         subquery.select(hist.get("id"))
                 .where(
                         cb.equal(hist.get("candidate").get("id"), root.get("id")),
@@ -264,8 +322,7 @@ public final class CandidateSpecifications {
             CriteriaBuilder cb,
             String attributeName,
             FilterOperator op,
-            Object rawValue,
-            boolean nullable
+            Object rawValue
     ) {
         CandidateFilterField field = CandidateFilterField.resolve(attributeName);
         if (op == FilterOperator.NEQ) {

@@ -1,4 +1,4 @@
-package com.example.candidates.dto;
+package com.example.candidates.dto.filter;
 
 import com.example.candidates.exception.InvalidRequestException;
 import com.fasterxml.jackson.annotation.JsonCreator;

@@ -42,7 +42,9 @@ class CandidateApiIntegrationTest {
     void unauthenticatedRequestsReturn401ProblemDetail() throws Exception {
         mockMvc.perform(get("/api/v1/candidates"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.title").value("Authentication Required"));
+                .andExpect(jsonPath("$.code").value(401))
+                .andExpect(jsonPath("$.message").value("Authentication Required"))
+                .andExpect(jsonPath("$.reason").isNotEmpty());
     }
 
     @Test
@@ -155,10 +157,12 @@ class CandidateApiIntegrationTest {
         // Compensation blocked for recruiter
         mockMvc.perform(get("/api/v1/candidates/1/compensation"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.title").value("Access Denied"));
+                .andExpect(jsonPath("$.code").value(403))
+                .andExpect(jsonPath("$.message").value("Access Denied"));
 
-        // Salary inference filter blocked for recruiter
-        mockMvc.perform(get("/api/v1/candidates").param("minSalary", "2000000"))
+        // Salary inference filter blocked for recruiter (via unified filterBy JSON array)
+        mockMvc.perform(get("/api/v1/candidates")
+                        .param("filterBy", "[{\"filterBy\":\"expectedSalary\",\"operation\":\">=\",\"value\":2000000}]"))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(post("/api/v1/candidates/search")
@@ -236,7 +240,9 @@ class CandidateApiIntegrationTest {
                                 { "firstName": "", "email": "bad-email", "yearsExperience": -2.0 }
                                 """))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.title").value("Validation Failed"));
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("Validation Failed"))
+                .andExpect(jsonPath("$.reason").isNotEmpty());
 
         // Duplicate email -> 409
         mockMvc.perform(post("/api/v1/candidates")
@@ -259,28 +265,142 @@ class CandidateApiIntegrationTest {
                                 { "status": "OFFERED", "expectedVersion": %d }
                                 """.formatted(currentVersion + 5)))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.title").value("Concurrent Modification"));
+                .andExpect(jsonPath("$.code").value(409))
+                .andExpect(jsonPath("$.message").value("Concurrent Modification"));
 
-        // Cursor pagination traverses all 7 active candidates
-        java.util.Set<Long> seen = new java.util.LinkedHashSet<>();
-        String cursor = null;
+        // Unified cursor pagination directly inside GET /api/v1/candidates using JSON filterBy + sort
+        java.util.Set<Long> seenFiltered = new java.util.LinkedHashSet<>();
+        String filteredCursor = null;
+        int filteredPages = 0;
         while (true) {
-            var req = get("/api/v1/candidates/cursor").param("size", "3");
-            if (cursor != null) {
-                req.param("cursor", cursor);
+            var req = get("/api/v1/candidates")
+                    .param("filterBy", "[{\"filterBy\":\"skills\",\"operation\":\"=\",\"value\":\"Java\"}]")
+                    .param("sortBy", "yearsExperience")
+                    .param("sortDir", "desc")
+                    .param("size", "2");
+            if (filteredCursor != null) {
+                req.param("cursor", filteredCursor);
             }
             JsonNode body = objectMapper.readTree(mockMvc.perform(req)
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString());
             for (JsonNode item : body.get("items")) {
-                assertThat(seen.add(item.get("id").asLong())).isTrue();
+                assertThat(seenFiltered.add(item.get("id").asLong())).isTrue();
             }
+            filteredPages++;
             if (!body.get("hasMore").asBoolean()) {
+                assertThat(body.get("nextCursor").isNull()).isTrue();
                 break;
             }
-            cursor = body.get("nextCursor").asText();
+            // Capture cursor to verify mismatch check once below
+            filteredCursor = body.get("nextCursor").asText();
+            if (filteredPages == 1) {
+                // Reusing cursor with a different sortBy must fail loudly with 400
+                mockMvc.perform(get("/api/v1/candidates")
+                                .param("filterBy", "[{\"filterBy\":\"skills\",\"operation\":\"=\",\"value\":\"Java\"}]")
+                                .param("sortBy", "lastName")
+                                .param("sortDir", "desc")
+                                .param("size", "2")
+                                .param("cursor", filteredCursor))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value(400))
+                        .andExpect(jsonPath("$.reason", containsString("Cursor does not match")));
+            }
         }
-        assertThat(seen).hasSize(7);
+        assertThat(seenFiltered).hasSize(6);
+        assertThat(filteredPages).isEqualTo(3);
+
+        // Verify exact user-requested department IN syntax works with GET filterBy JSON array
+        mockMvc.perform(get("/api/v1/candidates")
+                        .param("filterBy", "[{\"filterBy\":\"Department\",\"operation\":\"IN\",\"value\":[\"ENG\",\"PRODUCT\"]}]"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(4));
+
+        // Extra injected JSON fields in request body -> 400 Unknown JSON Field
+        mockMvc.perform(post("/api/v1/candidates")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "firstName": "Safe",
+                                  "lastName": "User",
+                                  "email": "safe.user@example.com",
+                                  "yearsExperience": 3.0,
+                                  "isAdmin": true
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("Unknown JSON Field"))
+                .andExpect(jsonPath("$.reason", containsString("isAdmin")));
+
+        // Extra injected JSON fields inside GET filterBy JSON array -> 400
+        mockMvc.perform(get("/api/v1/candidates")
+                        .param("filterBy", "[{\"filterBy\":\"Department\",\"operation\":\"IN\",\"value\":[\"ENG\"],\"extra\":\"hack\"}]"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.reason", containsString("Invalid JSON array")));
+
+        // 500-char email is rejected at @Valid layer (400 Validation Failed), never hits DB
+        String email500 = "a".repeat(488) + "@example.com";
+        mockMvc.perform(post("/api/v1/candidates")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "firstName": "Long",
+                                  "lastName": "Email",
+                                  "email": "%s",
+                                  "yearsExperience": 2.0
+                                }
+                                """.formatted(email500)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("Validation Failed"))
+                .andExpect(jsonPath("$.fieldErrors.email").exists());
+
+        // Duplicate JSON keys inside one payload -> 400 Duplicate JSON Field
+        mockMvc.perform(post("/api/v1/candidates")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "firstName": "Dup",
+                                  "lastName": "Key",
+                                  "email": "one@example.com",
+                                  "email": "two@example.com",
+                                  "yearsExperience": 2.0
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("Duplicate JSON Field"));
+
+        // Unified cursor inside POST /api/v1/candidates/search with filterBy
+        JsonNode firstPostPage = objectMapper.readTree(mockMvc.perform(post("/api/v1/candidates/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "filterBy": [{ "columnName": "skills", "operation": "=", "value": "Java" }],
+                                  "sort": [{ "field": "yearsExperience", "direction": "DESC" }],
+                                  "size": 3
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hasMore").value(true))
+                .andExpect(jsonPath("$.nextCursor").isNotEmpty())
+                .andReturn().getResponse().getContentAsString());
+
+        mockMvc.perform(post("/api/v1/candidates/search")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "filterBy": [{ "columnName": "skills", "operation": "=", "value": "Java" }],
+                                  "sort": [{ "field": "yearsExperience", "direction": "DESC" }],
+                                  "size": 3,
+                                  "cursor": "%s"
+                                }
+                                """.formatted(firstPostPage.get("nextCursor").asText())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(3)))
+                .andExpect(jsonPath("$.hasMore").value(false))
+                .andExpect(jsonPath("$.totalElements").isEmpty());
     }
 
     @Test

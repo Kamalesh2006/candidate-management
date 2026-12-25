@@ -1,7 +1,7 @@
 package com.example.candidates.controller;
 
-import com.example.candidates.dto.DepartmentRequest;
-import com.example.candidates.dto.DepartmentResponse;
+import com.example.candidates.dto.department.DepartmentRequest;
+import com.example.candidates.dto.department.DepartmentResponse;
 import com.example.candidates.service.CandidateDetailsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

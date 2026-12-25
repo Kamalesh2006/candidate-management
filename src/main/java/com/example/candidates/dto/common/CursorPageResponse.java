@@ -1,4 +1,4 @@
-package com.example.candidates.dto;
+package com.example.candidates.dto.common;
 
 import java.util.List;
 

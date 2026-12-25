@@ -1,11 +1,11 @@
 package com.example.candidates.controller;
 
-import com.example.candidates.dto.CandidateCompensationRequest;
-import com.example.candidates.dto.CandidateCompensationResponse;
-import com.example.candidates.dto.CandidateWhereaboutsRequest;
-import com.example.candidates.dto.CandidateWhereaboutsResponse;
-import com.example.candidates.dto.DepartmentHistoryResponse;
-import com.example.candidates.dto.DepartmentTransferRequest;
+import com.example.candidates.dto.candidate.CandidateCompensationRequest;
+import com.example.candidates.dto.candidate.CandidateCompensationResponse;
+import com.example.candidates.dto.candidate.CandidateWhereaboutsRequest;
+import com.example.candidates.dto.candidate.CandidateWhereaboutsResponse;
+import com.example.candidates.dto.department.DepartmentHistoryResponse;
+import com.example.candidates.dto.department.DepartmentTransferRequest;
 import com.example.candidates.service.CandidateDetailsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

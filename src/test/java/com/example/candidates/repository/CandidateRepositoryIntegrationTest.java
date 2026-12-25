@@ -2,10 +2,10 @@ package com.example.candidates.repository;
 
 import com.example.candidates.domain.Candidate;
 import com.example.candidates.domain.CandidateStatus;
-import com.example.candidates.dto.CandidateSearchCriteria;
-import com.example.candidates.dto.FilterCondition;
-import com.example.candidates.dto.FilterOperator;
-import com.example.candidates.dto.SkillMatchMode;
+import com.example.candidates.dto.filter.CandidateSearchCriteria;
+import com.example.candidates.dto.filter.FilterCondition;
+import com.example.candidates.dto.filter.FilterOperator;
+import com.example.candidates.dto.filter.SkillMatchMode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;

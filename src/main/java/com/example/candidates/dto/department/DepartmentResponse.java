@@ -1,4 +1,4 @@
-package com.example.candidates.dto;
+package com.example.candidates.dto.department;
 
 import com.example.candidates.domain.Department;
 

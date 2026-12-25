@@ -1,12 +1,9 @@
 package com.example.candidates.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ProblemDetail;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -20,23 +17,22 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
-
-import java.io.IOException;
-import java.time.Instant;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
  * Stateless RBAC configuration using HTTP Basic for local evaluation.
- * In production, replace UserDetailsService/httpBasic with OAuth2 Resource Server (JWT/OIDC).
+ * Routes 401/403 failures into {@code GlobalExceptionHandler} via {@link HandlerExceptionResolver}
+ * so every error response shares one single formatting and logging pipeline.
  */
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
 public class SecurityConfig {
 
-    private final ObjectMapper objectMapper;
+    private final HandlerExceptionResolver exceptionResolver;
 
-    public SecurityConfig(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+    public SecurityConfig(@Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) {
+        this.exceptionResolver = exceptionResolver;
     }
 
     @Bean
@@ -49,7 +45,8 @@ public class SecurityConfig {
                                 "/actuator/health",
                                 "/swagger-ui.html",
                                 "/swagger-ui/**",
-                                "/v3/api-docs/**"
+                                "/v3/api-docs/**",
+                                "/error"
                         ).permitAll()
                         .requestMatchers("/api/v1/**").authenticated()
                         .anyRequest().authenticated()
@@ -57,11 +54,9 @@ public class SecurityConfig {
                 .httpBasic(Customizer.withDefaults())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((req, res, authEx) ->
-                                writeProblem(res, HttpStatus.UNAUTHORIZED, "Authentication Required",
-                                        "Valid credentials are required to access this resource."))
+                                exceptionResolver.resolveException(req, res, null, authEx))
                         .accessDeniedHandler((req, res, deniedEx) ->
-                                writeProblem(res, HttpStatus.FORBIDDEN, "Access Denied",
-                                        "You do not have permission to access this resource or field."))
+                                exceptionResolver.resolveException(req, res, null, deniedEx))
                 )
                 .build();
     }
@@ -100,19 +95,5 @@ public class SecurityConfig {
                 .roles("INTERVIEWER")
                 .build();
         return new InMemoryUserDetailsManager(admin, hr, recruiter, interviewer);
-    }
-
-    private void writeProblem(
-            jakarta.servlet.http.HttpServletResponse response,
-            HttpStatus status,
-            String title,
-            String detail
-    ) throws IOException {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
-        problem.setTitle(title);
-        problem.setProperty("timestamp", Instant.now());
-        response.setStatus(status.value());
-        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        objectMapper.writeValue(response.getOutputStream(), problem);
     }
 }

@@ -6,15 +6,15 @@ import com.example.candidates.domain.CandidateDepartmentHistory;
 import com.example.candidates.domain.CandidateStatus;
 import com.example.candidates.domain.Department;
 import com.example.candidates.domain.Skill;
-import com.example.candidates.dto.CandidateRequest;
-import com.example.candidates.dto.CandidateResponse;
-import com.example.candidates.dto.CandidateSearchCriteria;
-import com.example.candidates.dto.CandidateSearchRequest;
-import com.example.candidates.dto.CursorPageResponse;
-import com.example.candidates.dto.FilterCondition;
-import com.example.candidates.dto.FilterOperator;
-import com.example.candidates.dto.PageResponse;
-import com.example.candidates.dto.SortClause;
+import com.example.candidates.dto.candidate.CandidateRequest;
+import com.example.candidates.dto.candidate.CandidateResponse;
+import com.example.candidates.dto.filter.CandidateSearchCriteria;
+import com.example.candidates.dto.filter.CandidateSearchRequest;
+import com.example.candidates.dto.common.CursorPageResponse;
+import com.example.candidates.dto.filter.FilterCondition;
+import com.example.candidates.dto.filter.FilterOperator;
+import com.example.candidates.dto.common.PageResponse;
+import com.example.candidates.dto.filter.SortClause;
 import com.example.candidates.exception.DuplicateResourceException;
 import com.example.candidates.exception.InvalidRequestException;
 import com.example.candidates.exception.ResourceNotFoundException;
@@ -25,14 +25,20 @@ import com.example.candidates.repository.CandidateSpecifications;
 import com.example.candidates.repository.DepartmentRepository;
 import com.example.candidates.repository.SkillRepository;
 import com.example.candidates.security.SecurityUtils;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -40,10 +46,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -65,7 +69,7 @@ public class CandidateService {
     public static final int MAX_SKILL_FILTERS = 10;
     public static final int MAX_DYNAMIC_FILTERS = 15;
     public static final int MAX_SORT_CLAUSES = 3;
-    public static final String SKILLS_CACHE = CacheConfig.SKILLS_CACHE;
+    public static final String SKILLS_CACHE = "skills";
 
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
             "id",
@@ -77,6 +81,10 @@ public class CandidateService {
             "createdAt",
             "updatedAt"
     );
+
+    private static final ObjectMapper CURSOR_MAPPER = new ObjectMapper()
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     private final CandidateRepository candidateRepository;
     private final SkillRepository skillRepository;
@@ -131,12 +139,7 @@ public class CandidateService {
     }
 
     @Transactional(readOnly = true)
-    @Cacheable(
-            cacheNames = CacheConfig.CANDIDATES_CACHE,
-            key = "#id",
-            condition = "!#includeArchived",
-            unless = "#result == null || #result.archived()"
-    )
+    @Cacheable(cacheNames = CacheConfig.CANDIDATES_CACHE, key = "#id", condition = "!#includeArchived")
     public CandidateResponse getById(Long id, boolean includeArchived) {
         Candidate candidate = candidateRepository.findWithSkillsById(id)
                 .filter(c -> includeArchived || !c.isArchived())
@@ -152,14 +155,48 @@ public class CandidateService {
             String sortBy,
             String sortDir
     ) {
+        return search(criteria, page, size, sortBy, sortDir, null);
+    }
+
+    /**
+     * Unified list query supporting search, filters, filterBy, sorting, offset pagination,
+     * and O(log N) cursor (keyset) pagination. When cursor is supplied, COUNT(*) is skipped.
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<CandidateResponse> search(
+            CandidateSearchCriteria criteria,
+            int page,
+            int size,
+            String sortBy,
+            String sortDir,
+            String cursor
+    ) {
         validateSearchGuardrails(criteria);
         enforceFilterAccessControl(criteria);
         validateRanges(criteria.minExperience(), criteria.maxExperience(), "experience");
         validateRanges(criteria.minSalary(), criteria.maxSalary(), "salary");
 
-        Pageable pageable = buildPageable(page, size, sortBy, sortDir);
+        String field = (sortBy == null || sortBy.isBlank()) ? "updatedAt" : resolveSortableField(sortBy);
+        if (!ALLOWED_SORT_FIELDS.contains(field)) {
+            throw new InvalidRequestException(
+                    "Invalid sort field '" + sortBy + "'. Allowed fields: " + ALLOWED_SORT_FIELDS
+            );
+        }
+        Sort.Direction direction = parseSortDirection(sortDir);
+        Sort sort = singleFieldSort(field, direction);
+
+        if (cursor != null && !cursor.isBlank()) {
+            return executeCursorQuery(criteria, size, field, direction, sort, cursor);
+        }
+
+        Pageable pageable = buildPageableWithSort(page, size, sort);
         Page<Candidate> result = candidateRepository.findAll(CandidateSpecifications.matching(criteria), pageable);
-        return PageResponse.from(result, CandidateResponse::from);
+        String nextCursor = null;
+        if (result.hasNext() && !result.getContent().isEmpty()) {
+            Candidate last = result.getContent().get(result.getContent().size() - 1);
+            nextCursor = encodeCursor(field, direction, last);
+        }
+        return PageResponse.from(result, CandidateResponse::from, nextCursor);
     }
 
     @Transactional(readOnly = true)
@@ -183,67 +220,194 @@ public class CandidateService {
 
         int page = request.page() != null ? request.page() : 0;
         int size = request.size() != null ? request.size() : DEFAULT_PAGE_SIZE;
-        Sort sort = buildMultiSort(request.sort());
-        Pageable pageable = buildPageableWithSort(page, size, sort);
+        List<SortClause> sortClauses = request.sort() != null ? request.sort() : List.of();
 
+        if (request.cursor() != null && !request.cursor().isBlank()) {
+            if (sortClauses.size() > 1) {
+                throw new InvalidRequestException(
+                        "Cursor pagination supports a single primary sort field (with automatic id tie-breaker)."
+                );
+            }
+            String field = sortClauses.isEmpty() ? "updatedAt" : resolveSortableField(sortClauses.get(0).field());
+            if (!ALLOWED_SORT_FIELDS.contains(field)) {
+                throw new InvalidRequestException(
+                        "Invalid sort field '" + field + "'. Allowed fields: " + ALLOWED_SORT_FIELDS
+                );
+            }
+            Sort.Direction direction = sortClauses.isEmpty()
+                    ? Sort.Direction.DESC
+                    : parseSortDirection(sortClauses.get(0).direction());
+            return executeCursorQuery(criteria, size, field, direction, singleFieldSort(field, direction), request.cursor());
+        }
+
+        Sort sort = buildMultiSort(sortClauses);
+        Pageable pageable = buildPageableWithSort(page, size, sort);
         Page<Candidate> result = candidateRepository.findAll(CandidateSpecifications.matching(criteria), pageable);
-        return PageResponse.from(result, CandidateResponse::from);
+
+        String nextCursor = null;
+        if (result.hasNext() && !result.getContent().isEmpty() && sortClauses.size() <= 1) {
+            String field = sortClauses.isEmpty() ? "updatedAt" : resolveSortableField(sortClauses.get(0).field());
+            Sort.Direction direction = sortClauses.isEmpty()
+                    ? Sort.Direction.DESC
+                    : parseSortDirection(sortClauses.get(0).direction());
+            Candidate last = result.getContent().get(result.getContent().size() - 1);
+            nextCursor = encodeCursor(field, direction, last);
+        }
+        return PageResponse.from(result, CandidateResponse::from, nextCursor);
+    }
+
+    /**
+     * Kept for backwards compatibility; delegates directly to the unified search() cursor path.
+     */
+    @Transactional(readOnly = true)
+    public CursorPageResponse<CandidateResponse> listByCursor(String cursor, int size) {
+        CandidateSearchCriteria activeOnly = new CandidateSearchCriteria(
+                null, Set.of(), null, null, null, null, null, List.of(), null, false
+        );
+        PageResponse<CandidateResponse> response;
+        if (cursor == null || cursor.isBlank()) {
+            response = executeCursorQuery(
+                    activeOnly, size, "updatedAt", Sort.Direction.DESC,
+                    singleFieldSort("updatedAt", Sort.Direction.DESC), null
+            );
+        } else {
+            response = executeCursorQuery(
+                    activeOnly, size, "updatedAt", Sort.Direction.DESC,
+                    singleFieldSort("updatedAt", Sort.Direction.DESC), cursor
+            );
+        }
+        return new CursorPageResponse<>(response.items(), response.size(), response.nextCursor(), response.hasMore());
+    }
+
+    private PageResponse<CandidateResponse> executeCursorQuery(
+            CandidateSearchCriteria criteria,
+            int size,
+            String sortField,
+            Sort.Direction direction,
+            Sort sort,
+            String rawCursor
+    ) {
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new InvalidRequestException("Page size must be between 1 and " + MAX_PAGE_SIZE + ".");
+        }
+
+        Specification<Candidate> spec = CandidateSpecifications.matching(criteria);
+        boolean isFirstPage = rawCursor == null || rawCursor.isBlank();
+        if (!isFirstPage) {
+            CursorToken token = decodeCursor(rawCursor);
+            if (!token.field().equals(sortField) || !token.direction().equalsIgnoreCase(direction.name())) {
+                throw new InvalidRequestException(
+                        "Cursor does not match requested sortBy='" + sortField + "' and sortDir='"
+                                + direction.name().toLowerCase(Locale.ROOT) + "'."
+                );
+            }
+            spec = spec.and(CandidateSpecifications.afterCursor(sortField, direction, token.value(), token.id()));
+        }
+
+        // Spring Data Fluent API fetches size + 1 rows directly with zero COUNT(*) query.
+        List<Candidate> fetched = candidateRepository.findBy(
+                spec,
+                q -> q.sortBy(sort).limit(size + 1).all()
+        );
+
+        boolean hasMore = fetched.size() > size;
+        List<Candidate> slice = hasMore ? fetched.subList(0, size) : fetched;
+        List<CandidateResponse> items = slice.stream().map(CandidateResponse::from).toList();
+
+        String nextCursor = null;
+        if (hasMore && !slice.isEmpty()) {
+            Candidate last = slice.get(slice.size() - 1);
+            nextCursor = encodeCursor(sortField, direction, last);
+        }
+        return PageResponse.fromCursor(items, items.size(), nextCursor, hasMore, isFirstPage);
     }
 
     public List<FilterCondition> parseFilterByParams(String[] rawFilters) {
         if (rawFilters == null || rawFilters.length == 0) {
             return List.of();
         }
-        if (rawFilters.length > MAX_DYNAMIC_FILTERS) {
-            throw new InvalidRequestException("At most " + MAX_DYNAMIC_FILTERS + " filterBy parameters are allowed.");
-        }
-        List<FilterCondition> parsed = new ArrayList<>(rawFilters.length);
+        List<FilterCondition> parsed = new ArrayList<>();
         for (String raw : rawFilters) {
             if (raw == null || raw.isBlank()) {
-                throw new InvalidRequestException("filterBy parameter must not be blank. Expected 'columnName:operation:value'.");
-            }
-            String[] parts = raw.split(":", 3);
-            if (parts.length < 3 || parts[0].isBlank() || parts[1].isBlank() || parts[2].isBlank()) {
                 throw new InvalidRequestException(
-                        "Invalid filterBy expression. Expected 'columnName:operation:value'."
+                        "filterBy must not be blank. Expected JSON array "
+                                + "[{\"columnName\":\"department\",\"operation\":\"IN\",\"value\":[\"ENG\"]}] "
+                                + "or 'columnName:operation:value'."
                 );
             }
-            FilterOperator operator = FilterOperator.parse(parts[1]);
-            parsed.add(new FilterCondition(parts[0].trim(), operator, parts[2].trim()));
+            String trimmed = raw.trim();
+            if (trimmed.startsWith("[")) {
+                parseJsonFilterArray(trimmed, parsed);
+            } else if (trimmed.startsWith("{")) {
+                parseJsonFilterObject(trimmed, parsed);
+            } else {
+                parseCompactFilter(trimmed, parsed);
+            }
+            if (parsed.size() > MAX_DYNAMIC_FILTERS) {
+                throw new InvalidRequestException("At most " + MAX_DYNAMIC_FILTERS + " filterBy conditions are allowed.");
+            }
         }
         return parsed;
     }
 
-    @Transactional(readOnly = true)
-    public CursorPageResponse<CandidateResponse> listByCursor(String cursor, int size) {
-        if (size < 1 || size > MAX_PAGE_SIZE) {
-            throw new InvalidRequestException("Page size must be between 1 and " + MAX_PAGE_SIZE + ".");
+    private void parseJsonFilterArray(String json, List<FilterCondition> out) {
+        try {
+            FilterCondition[] conditions = CURSOR_MAPPER.readValue(json, FilterCondition[].class);
+            for (FilterCondition condition : conditions) {
+                validateParsedCondition(condition);
+                out.add(condition);
+            }
+        } catch (java.io.IOException ex) {
+            throw new InvalidRequestException(
+                    "Invalid JSON array in filterBy. Example: "
+                            + "[{\"columnName\":\"department\",\"operation\":\"IN\",\"value\":[\"ENG\",\"PLATFORM\"]}]"
+            );
         }
+    }
 
-        Pageable fetchLimit = PageRequest.of(0, size + 1);
-        List<Candidate> fetched;
-        if (cursor == null || cursor.isBlank()) {
-            fetched = candidateRepository.findActiveFirstPage(fetchLimit);
-        } else {
-            CursorToken token = decodeCursor(cursor);
-            fetched = candidateRepository.findActiveAfterCursor(token.updatedAt(), token.id(), fetchLimit);
+    private void parseJsonFilterObject(String json, List<FilterCondition> out) {
+        try {
+            FilterCondition condition = CURSOR_MAPPER.readValue(json, FilterCondition.class);
+            validateParsedCondition(condition);
+            out.add(condition);
+        } catch (java.io.IOException ex) {
+            throw new InvalidRequestException(
+                    "Invalid JSON object in filterBy. Example: "
+                            + "{\"columnName\":\"status\",\"operation\":\"=\",\"value\":\"INTERVIEW\"}"
+            );
         }
+    }
 
-        boolean hasMore = fetched.size() > size;
-        List<Candidate> pageSlice = hasMore ? fetched.subList(0, size) : fetched;
-        List<CandidateResponse> items = pageSlice.stream().map(CandidateResponse::from).toList();
-
-        String nextCursor = null;
-        if (hasMore && !pageSlice.isEmpty()) {
-            Candidate last = pageSlice.get(pageSlice.size() - 1);
-            nextCursor = encodeCursor(last.getUpdatedAt(), last.getId());
+    private void parseCompactFilter(String expr, List<FilterCondition> out) {
+        String[] parts = expr.split(":", 3);
+        if (parts.length < 3 || parts[0].isBlank() || parts[1].isBlank() || parts[2].isBlank()) {
+            throw new InvalidRequestException(
+                    "Invalid filterBy expression. Expected JSON array "
+                            + "[{\"columnName\":\"department\",\"operation\":\"IN\",\"value\":[\"ENG\"]}] "
+                            + "or 'columnName:operation:value'."
+            );
         }
-        return new CursorPageResponse<>(items, items.size(), nextCursor, hasMore);
+        FilterOperator operator = FilterOperator.parse(parts[1]);
+        out.add(new FilterCondition(parts[0].trim(), operator, parts[2].trim()));
+    }
+
+    private void validateParsedCondition(FilterCondition condition) {
+        if (condition == null
+                || condition.columnName() == null || condition.columnName().isBlank()
+                || condition.operation() == null
+                || condition.value() == null) {
+            throw new InvalidRequestException(
+                    "Each filterBy entry requires non-blank 'columnName' (or 'filterBy'), 'operation', and 'value'."
+            );
+        }
     }
 
     @Transactional
     @PreAuthorize("hasAnyRole('HR', 'ADMIN', 'RECRUITER')")
-    @CacheEvict(cacheNames = CacheConfig.CANDIDATES_CACHE, key = "#id")
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.CANDIDATES_CACHE, key = "#id"),
+            @CacheEvict(cacheNames = CacheConfig.DEPARTMENT_HISTORY_CACHE, key = "#id")
+    })
     public CandidateResponse update(Long id, CandidateRequest request) {
         Candidate candidate = candidateRepository.findWithSkillsById(id)
                 .filter(c -> !c.isArchived())
@@ -282,7 +446,6 @@ public class CandidateService {
                 departmentHistoryRepository.save(new CandidateDepartmentHistory(
                         candidate, target, candidate.getCurrentTitle(), today, "Updated via profile"
                 ));
-                evictDepartmentHistoryCache(id);
             }
         }
 
@@ -336,10 +499,6 @@ public class CandidateService {
                 .toList();
     }
 
-    /**
-     * Prevents unauthorized callers from inferring salary or residential street addresses
-     * by probing range/equality filters on restricted tables.
-     */
     private void enforceFilterAccessControl(CandidateSearchCriteria criteria) {
         boolean hasSalaryRange = criteria.minSalary() != null || criteria.maxSalary() != null;
         if (hasSalaryRange && !SecurityUtils.canViewCompensation()) {
@@ -451,28 +610,16 @@ public class CandidateService {
         }
     }
 
-    private void evictDepartmentHistoryCache(Long candidateId) {
-        Cache cache = cacheManager.getCache(CacheConfig.DEPARTMENT_HISTORY_CACHE);
-        if (cache != null) {
-            cache.evict(candidateId);
-        }
-    }
-
-    private Pageable buildPageable(int page, int size, String sortBy, String sortDir) {
-        String field = (sortBy == null || sortBy.isBlank()) ? "updatedAt" : resolveSortableField(sortBy);
-        if (!ALLOWED_SORT_FIELDS.contains(field)) {
-            throw new InvalidRequestException(
-                    "Invalid sort field '" + sortBy + "'. Allowed fields: " + ALLOWED_SORT_FIELDS
-            );
-        }
-        Sort.Direction direction = parseSortDirection(sortDir);
-        Sort sort = Sort.by(direction, field).and(Sort.by(Sort.Direction.ASC, "id"));
-        return buildPageableWithSort(page, size, sort);
+    private Sort singleFieldSort(String field, Sort.Direction direction) {
+        // Tie-breaker matches primary direction so MySQL can perform a single-direction index scan.
+        return "id".equals(field)
+                ? Sort.by(direction, "id")
+                : Sort.by(direction, field).and(Sort.by(direction, "id"));
     }
 
     private Sort buildMultiSort(List<SortClause> sortClauses) {
         if (sortClauses == null || sortClauses.isEmpty()) {
-            return Sort.by(Sort.Direction.DESC, "updatedAt").and(Sort.by(Sort.Direction.ASC, "id"));
+            return singleFieldSort("updatedAt", Sort.Direction.DESC);
         }
         if (sortClauses.size() > MAX_SORT_CLAUSES) {
             throw new InvalidRequestException("At most " + MAX_SORT_CLAUSES + " sort clauses are allowed.");
@@ -487,7 +634,7 @@ public class CandidateService {
             }
             orders.add(new Sort.Order(parseSortDirection(clause.direction()), field));
         }
-        orders.add(Sort.Order.asc("id"));
+        orders.add(new Sort.Order(orders.get(0).getDirection(), "id"));
         return Sort.by(orders);
     }
 
@@ -520,7 +667,7 @@ public class CandidateService {
         if (offset > MAX_OFFSET) {
             throw new InvalidRequestException(
                     "Offset pagination is capped at " + MAX_OFFSET
-                            + " rows. Use GET /api/v1/candidates/cursor for deep traversal."
+                            + " rows. Pass the returned 'cursor' value to traverse deeper."
             );
         }
         return PageRequest.of(page, size, sort);
@@ -552,22 +699,44 @@ public class CandidateService {
         }
     }
 
-    private String encodeCursor(Instant updatedAt, Long id) {
-        String raw = updatedAt.toString() + "|" + id;
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+    private String encodeCursor(String sortField, Sort.Direction direction, Candidate candidate) {
+        String value = extractSortValue(sortField, candidate);
+        CursorToken token = new CursorToken(sortField, direction.name(), value, candidate.getId());
+        try {
+            byte[] json = CURSOR_MAPPER.writeValueAsBytes(token);
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(json);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to encode pagination cursor.", ex);
+        }
     }
 
-    private CursorToken decodeCursor(String cursor) {
+    private CursorToken decodeCursor(String rawCursor) {
         try {
-            String decoded = new String(Base64.getUrlDecoder().decode(cursor.trim()), StandardCharsets.UTF_8);
-            String[] parts = decoded.split("\\|");
-            if (parts.length != 2) {
+            byte[] decoded = Base64.getUrlDecoder().decode(rawCursor.trim());
+            CursorToken token = CURSOR_MAPPER.readValue(decoded, CursorToken.class);
+            if (token.field() == null || token.direction() == null || token.id() == null || token.value() == null) {
                 throw new InvalidRequestException("Invalid cursor format.");
             }
-            return new CursorToken(Instant.parse(parts[0]), Long.parseLong(parts[1]));
-        } catch (IllegalArgumentException | DateTimeParseException ex) {
+            return token;
+        } catch (IllegalArgumentException | java.io.IOException ex) {
             throw new InvalidRequestException("Invalid cursor value.");
         }
+    }
+
+    private String extractSortValue(String sortField, Candidate candidate) {
+        return switch (sortField) {
+            case "id" -> candidate.getId().toString();
+            case "updatedAt" -> candidate.getUpdatedAt().toString();
+            case "createdAt" -> candidate.getCreatedAt().toString();
+            case "yearsExperience" -> candidate.getYearsExperience().toPlainString();
+            case "status" -> candidate.getStatus().name();
+            case "firstName" -> candidate.getFirstName();
+            case "lastName" -> candidate.getLastName();
+            case "email" -> candidate.getEmail();
+            default -> throw new InvalidRequestException(
+                    "Cursor pagination is not supported for sort field '" + sortField + "'."
+            );
+        };
     }
 
     private String normalizeEmail(String email) {
@@ -582,6 +751,6 @@ public class CandidateService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private record CursorToken(Instant updatedAt, Long id) {
+    private record CursorToken(String field, String direction, String value, Long id) {
     }
 }

@@ -52,6 +52,8 @@ spring:
 
   jackson:
     default-property-inclusion: always
+    deserialization:
+      fail-on-unknown-properties: true
 
 server:
   port: ${SERVER_PORT:8080}

@@ -28,7 +28,7 @@ public enum CandidateFilterField {
     CREATED_AT("createdAt", "created_at", FieldType.INSTANT, false, false, false),
     UPDATED_AT("updatedAt", "updated_at", FieldType.INSTANT, false, false, false),
     SKILLS("skills", "skills", FieldType.SKILLS, false, false, false),
-    CURRENT_DEPARTMENT("currentDepartment", "current_department", FieldType.CURRENT_DEPARTMENT, true, false, false),
+    CURRENT_DEPARTMENT("currentDepartment", "department", FieldType.CURRENT_DEPARTMENT, true, false, false),
     PREVIOUS_DEPARTMENT("previousDepartment", "previous_department", FieldType.PREVIOUS_DEPARTMENT, false, false, false),
     CITY("city", "location", FieldType.WHEREABOUTS_STRING, true, false, false),
     COUNTRY("country", "country", FieldType.WHEREABOUTS_STRING, true, false, false),
@@ -125,6 +125,7 @@ public enum CandidateFilterField {
             map.putIfAbsent(field.alias.toLowerCase(Locale.ROOT), field);
             map.putIfAbsent(field.name().toLowerCase(Locale.ROOT), field);
         }
+        map.putIfAbsent("current_department", CURRENT_DEPARTMENT);
         return Map.copyOf(map);
     }
 }
