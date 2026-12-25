@@ -24,6 +24,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.support.NoOpCacheManager;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
@@ -40,6 +41,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -96,13 +100,15 @@ class CandidateServiceTest {
                 null
         );
 
-        when(candidateRepository.findByEmailIgnoreCase("asha.menon@example.com"))
+        when(candidateRepository.findEmailConflictByEmail("asha.menon@example.com"))
                 .thenReturn(Optional.empty());
         when(departmentRepository.findByCodeIgnoreCase("ENG"))
                 .thenReturn(Optional.of(eng));
         when(skillRepository.findByNormalizedNameIn(anyCollection()))
                 .thenReturn(List.of(new Skill("Java")));
-        when(skillRepository.saveAll(anyCollection()))
+        when(skillRepository.insertIgnore("Spring Boot", "spring boot"))
+                .thenReturn(1);
+        when(skillRepository.findByNormalizedNameInForShare(anyCollection()))
                 .thenReturn(List.of(new Skill("Spring Boot")));
         when(candidateRepository.save(any(Candidate.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
@@ -118,9 +124,49 @@ class CandidateServiceTest {
     }
 
     @Test
+    void createInsertsMissingSkillsInSortedOrderAndSkipsCacheClearWhenRaceLost() {
+        CacheManager cacheManager = mock(CacheManager.class);
+
+        CandidateService serviceWithCache = new CandidateService(
+                candidateRepository,
+                skillRepository,
+                departmentRepository,
+                departmentHistoryRepository,
+                cacheManager
+        );
+
+        CandidateRequest request = new CandidateRequest(
+                "Dev", "User", "dev@example.com", null, "Engineer", "Acme",
+                new BigDecimal("5.0"), CandidateStatus.NEW, null, null, null,
+                List.of("Rust", "Go"), null
+        );
+
+        when(candidateRepository.findEmailConflictByEmail("dev@example.com"))
+                .thenReturn(Optional.empty());
+        when(skillRepository.findByNormalizedNameIn(anyCollection()))
+                .thenReturn(List.of());
+        // Simulate another transaction having already inserted both skills.
+        when(skillRepository.insertIgnore("Go", "go")).thenReturn(0);
+        when(skillRepository.insertIgnore("Rust", "rust")).thenReturn(0);
+        when(skillRepository.findByNormalizedNameInForShare(anyCollection()))
+                .thenReturn(List.of(new Skill("Go"), new Skill("Rust")));
+        when(candidateRepository.save(any(Candidate.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        CandidateResponse response = serviceWithCache.create(request);
+
+        assertThat(response.skills()).containsExactly("Go", "Rust");
+        var order = inOrder(skillRepository);
+        order.verify(skillRepository).insertIgnore("Go", "go");
+        order.verify(skillRepository).insertIgnore("Rust", "rust");
+        order.verify(skillRepository).findByNormalizedNameInForShare(anyCollection());
+        verify(cacheManager, never()).getCache(CandidateService.SKILLS_CACHE);
+    }
+
+    @Test
     void createRejectsDuplicateActiveEmail() {
-        when(candidateRepository.findByEmailIgnoreCase("dup@example.com"))
-                .thenReturn(Optional.of(sampleCandidate("dup@example.com", false)));
+        when(candidateRepository.findEmailConflictByEmail("dup@example.com"))
+                .thenReturn(Optional.of(new CandidateRepository.EmailConflictView(10L, false)));
 
         assertThatThrownBy(() -> candidateService.create(minimalRequest("dup@example.com")))
                 .isInstanceOf(DuplicateResourceException.class)
@@ -129,12 +175,13 @@ class CandidateServiceTest {
 
     @Test
     void createRejectsDuplicateArchivedEmailWithRestoreHint() {
-        when(candidateRepository.findByEmailIgnoreCase("old@example.com"))
-                .thenReturn(Optional.of(sampleCandidate("old@example.com", true)));
+        when(candidateRepository.findEmailConflictByEmail("old@example.com"))
+                .thenReturn(Optional.of(new CandidateRepository.EmailConflictView(42L, true)));
 
         assertThatThrownBy(() -> candidateService.create(minimalRequest("old@example.com")))
                 .isInstanceOf(DuplicateResourceException.class)
                 .hasMessageContaining("archived")
+                .hasMessageContaining("42")
                 .hasMessageContaining("Restore");
     }
 
@@ -142,7 +189,7 @@ class CandidateServiceTest {
     void updateRejectsEmailOwnedByAnotherCandidate() {
         when(candidateRepository.findWithSkillsById(1L))
                 .thenReturn(Optional.of(sampleCandidate("one@example.com", false)));
-        when(candidateRepository.existsByEmailIgnoreCaseAndIdNot("two@example.com", 1L))
+        when(candidateRepository.existsByEmailAndIdNot("two@example.com", 1L))
                 .thenReturn(true);
 
         assertThatThrownBy(() -> candidateService.update(1L, minimalRequest("two@example.com")))

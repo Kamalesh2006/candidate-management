@@ -31,6 +31,9 @@ class CandidateRepositoryIntegrationTest {
     @Autowired
     private CandidateRepository candidateRepository;
 
+    @Autowired
+    private SkillRepository skillRepository;
+
     @Test
     void defaultSearchExcludesArchivedSeedCandidate() {
         CandidateSearchCriteria activeOnly = new CandidateSearchCriteria(
@@ -126,5 +129,31 @@ class CandidateRepositoryIntegrationTest {
 
         assertThatThrownBy(() -> candidateRepository.saveAndFlush(duplicate))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void emailConflictProjectionAndExistsUseExactEmail() {
+        var active = candidateRepository.findEmailConflictByEmail("ananya.rao@example.com");
+        assertThat(active).isPresent();
+        assertThat(active.get().archived()).isFalse();
+
+        var archived = candidateRepository.findEmailConflictByEmail("arjun.verma@example.com");
+        assertThat(archived).isPresent();
+        assertThat(archived.get().archived()).isTrue();
+
+        assertThat(candidateRepository.findEmailConflictByEmail("missing@example.com")).isEmpty();
+
+        assertThat(candidateRepository.existsByEmailAndIdNot("ananya.rao@example.com", active.get().id())).isFalse();
+        assertThat(candidateRepository.existsByEmailAndIdNot("ananya.rao@example.com", archived.get().id())).isTrue();
+    }
+
+    @Test
+    void skillInsertIgnoreIsIdempotentAndReadableForShare() {
+        assertThat(skillRepository.insertIgnore("Zig", "zig")).isEqualTo(1);
+        assertThat(skillRepository.insertIgnore("Zig", "zig")).isEqualTo(0);
+
+        var loaded = skillRepository.findByNormalizedNameInForShare(List.of("zig"));
+        assertThat(loaded).hasSize(1);
+        assertThat(loaded.get(0).getNormalizedName()).isEqualTo("zig");
     }
 }

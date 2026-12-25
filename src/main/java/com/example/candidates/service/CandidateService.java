@@ -58,6 +58,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 
 @Service
 public class CandidateService {
@@ -415,7 +416,7 @@ public class CandidateService {
         verifyExpectedVersion(candidate, request.expectedVersion());
 
         String normalizedEmail = normalizeEmail(request.email());
-        if (candidateRepository.existsByEmailIgnoreCaseAndIdNot(normalizedEmail, id)) {
+        if (candidateRepository.existsByEmailAndIdNot(normalizedEmail, id)) {
             throw new DuplicateResourceException("Another candidate already uses email: " + normalizedEmail);
         }
 
@@ -548,13 +549,14 @@ public class CandidateService {
     }
 
     private void ensureEmailAvailableForCreate(String normalizedEmail) {
-        Optional<Candidate> existing = candidateRepository.findByEmailIgnoreCase(normalizedEmail);
+        Optional<CandidateRepository.EmailConflictView> existing =
+                candidateRepository.findEmailConflictByEmail(normalizedEmail);
         if (existing.isPresent()) {
-            Candidate match = existing.get();
-            if (match.isArchived()) {
+            CandidateRepository.EmailConflictView match = existing.get();
+            if (match.archived()) {
                 throw new DuplicateResourceException(
                         "Email '" + normalizedEmail + "' belongs to an archived candidate (id: "
-                                + match.getId() + "). Restore that record instead of creating a duplicate."
+                                + match.id() + "). Restore that record instead of creating a duplicate."
                 );
             }
             throw new DuplicateResourceException("A candidate already exists with email: " + normalizedEmail);
@@ -583,22 +585,40 @@ public class CandidateService {
             existingByNormalized.put(skill.getNormalizedName(), skill);
         }
 
-        List<Skill> toCreate = requestedByNormalized.entrySet().stream()
-                .filter(entry -> !existingByNormalized.containsKey(entry.getKey()))
-                .map(entry -> new Skill(entry.getValue()))
-                .toList();
+        // Sort missing skills alphabetically by normalized_name so concurrent transactions
+        // acquire unique-index locks in deterministic order and avoid InnoDB deadlocks.
+        Map<String, String> toCreate = new TreeMap<>();
+        for (Map.Entry<String, String> entry : requestedByNormalized.entrySet()) {
+            if (!existingByNormalized.containsKey(entry.getKey())) {
+                toCreate.put(entry.getKey(), entry.getValue());
+            }
+        }
 
         if (!toCreate.isEmpty()) {
-            List<Skill> created = skillRepository.saveAll(toCreate);
-            for (Skill skill : created) {
+            int insertedCount = 0;
+            for (Map.Entry<String, String> entry : toCreate.entrySet()) {
+                insertedCount += skillRepository.insertIgnore(entry.getValue(), entry.getKey());
+            }
+
+            // Current read bypasses MySQL REPEATABLE READ snapshots so skills committed by a
+            // racing transaction are still resolved cleanly on the same connection.
+            List<Skill> resolvedMissing = skillRepository.findByNormalizedNameInForShare(toCreate.keySet());
+            for (Skill skill : resolvedMissing) {
                 existingByNormalized.put(skill.getNormalizedName(), skill);
             }
-            evictSkillsCache();
+
+            if (insertedCount > 0) {
+                evictSkillsCache();
+            }
         }
 
         Set<Skill> resolved = new LinkedHashSet<>();
         for (String key : requestedByNormalized.keySet()) {
-            resolved.add(existingByNormalized.get(key));
+            Skill skill = existingByNormalized.get(key);
+            if (skill == null) {
+                throw new IllegalStateException("Failed to resolve skill with normalized name: " + key);
+            }
+            resolved.add(skill);
         }
         return resolved;
     }

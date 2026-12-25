@@ -18,9 +18,24 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long>, Jpa
     @EntityGraph(attributePaths = {"skills", "currentDepartment"})
     Optional<Candidate> findWithSkillsById(Long id);
 
-    Optional<Candidate> findByEmailIgnoreCase(String email);
+    /**
+     * Narrow projection for duplicate-email checks on create: reads only (id, is_archived)
+     * using an exact lookup on {@code uk_candidates_email} (no {@code LOWER()/UPPER()} wrapper)
+     * instead of hydrating the full entity including TEXT {@code notes}.
+     */
+    record EmailConflictView(Long id, boolean archived) {
+    }
 
-    boolean existsByEmailIgnoreCaseAndIdNot(String email, Long id);
+    @Query("""
+            SELECT new com.example.candidates.repository.CandidateRepository$EmailConflictView(c.id, c.archived)
+            FROM Candidate c
+            WHERE c.email = :email
+            """)
+    Optional<EmailConflictView> findEmailConflictByEmail(@Param("email") String email);
+
+    // Exact match uses uk_candidates_email directly (emails are normalized to lowercase on write,
+    // and MySQL utf8mb4_0900_ai_ci is already case-insensitive).
+    boolean existsByEmailAndIdNot(String email, Long id);
 
     // Keyset (cursor) queries avoid O(N) OFFSET scans on large tables.
     @Query("""
