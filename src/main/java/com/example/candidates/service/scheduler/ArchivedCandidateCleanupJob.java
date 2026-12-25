@@ -1,6 +1,6 @@
 package com.example.candidates.service.scheduler;
 
-import com.example.candidates.config.cache.CacheConfig;
+import com.example.candidates.config.cache.RedisCacheConfig;
 import com.example.candidates.repository.candidate.CandidateRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -120,8 +120,8 @@ public class ArchivedCandidateCleanupJob {
     }
 
     private void evictCaches(List<Long> ids) {
-        Cache candidatesCache = cacheManager.getCache(CacheConfig.CANDIDATES_CACHE);
-        Cache historyCache = cacheManager.getCache(CacheConfig.DEPARTMENT_HISTORY_CACHE);
+        Cache candidatesCache = cacheManager.getCache(RedisCacheConfig.CANDIDATES_CACHE);
+        Cache historyCache = cacheManager.getCache(RedisCacheConfig.DEPARTMENT_HISTORY_CACHE);
         for (Long id : ids) {
             if (candidatesCache != null) {
                 candidatesCache.evict(id);

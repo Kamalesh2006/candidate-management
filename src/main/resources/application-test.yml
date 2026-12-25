@@ -26,6 +26,8 @@ logging:
 
 app:
   env: TEST
+  cache:
+    key-prefix: ${REDIS_KEY_PREFIX:candidate-mgmt-test:}
   cleanup:
     enabled: false
   security:

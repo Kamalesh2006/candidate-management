@@ -1,6 +1,6 @@
 package com.example.candidates.service.candidate;
 
-import com.example.candidates.config.cache.CacheConfig;
+import com.example.candidates.config.cache.RedisCacheConfig;
 import com.example.candidates.domain.candidate.Candidate;
 import com.example.candidates.domain.candidate.CandidateCompensation;
 import com.example.candidates.domain.department.CandidateDepartmentHistory;
@@ -121,7 +121,7 @@ public class CandidateDetailsService {
     }
 
     @Transactional(readOnly = true)
-    @Cacheable(cacheNames = CacheConfig.DEPARTMENT_HISTORY_CACHE, key = "#candidateId")
+    @Cacheable(cacheNames = RedisCacheConfig.DEPARTMENT_HISTORY_CACHE, key = "#candidateId")
     public List<DepartmentHistoryResponse> getDepartmentHistory(Long candidateId) {
         ensureCandidateExists(candidateId);
         return departmentHistoryRepository.findByCandidateIdOrderByStartDateDescIdDesc(candidateId).stream()
@@ -132,8 +132,8 @@ public class CandidateDetailsService {
     @Transactional
     @PreAuthorize("hasAnyRole('HR', 'ADMIN', 'RECRUITER')")
     @Caching(evict = {
-            @CacheEvict(cacheNames = CacheConfig.CANDIDATES_CACHE, key = "#candidateId"),
-            @CacheEvict(cacheNames = CacheConfig.DEPARTMENT_HISTORY_CACHE, key = "#candidateId")
+            @CacheEvict(cacheNames = RedisCacheConfig.CANDIDATES_CACHE, key = "#candidateId"),
+            @CacheEvict(cacheNames = RedisCacheConfig.DEPARTMENT_HISTORY_CACHE, key = "#candidateId")
     })
     public DepartmentHistoryResponse transferDepartment(Long candidateId, DepartmentTransferRequest request) {
         Candidate candidate = candidateRepository.findById(candidateId)
@@ -167,7 +167,7 @@ public class CandidateDetailsService {
     }
 
     @Transactional(readOnly = true)
-    @Cacheable(cacheNames = CacheConfig.DEPARTMENTS_CACHE)
+    @Cacheable(cacheNames = RedisCacheConfig.DEPARTMENTS_CACHE)
     public List<DepartmentResponse> listDepartments() {
         return departmentRepository.findAllByOrderByNameAsc().stream()
                 .map(DepartmentResponse::from)
@@ -176,7 +176,7 @@ public class CandidateDetailsService {
 
     @Transactional
     @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
-    @CacheEvict(cacheNames = CacheConfig.DEPARTMENTS_CACHE, allEntries = true)
+    @CacheEvict(cacheNames = RedisCacheConfig.DEPARTMENTS_CACHE, allEntries = true)
     public DepartmentResponse createDepartment(DepartmentRequest request) {
         String normalizedCode = Department.normalizeCode(request.code());
         if (departmentRepository.existsByCodeIgnoreCase(normalizedCode)) {

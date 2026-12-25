@@ -11,6 +11,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
+import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
@@ -43,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:read_cache_test_db;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
 })
-class ReadCacheIntegrationTest {
+class RedisCacheIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
@@ -76,12 +77,13 @@ class ReadCacheIntegrationTest {
 
     @Test
     void sensitiveAndRoleRedactedReadsAreNotRegisteredAsCaches() {
+        assertThat(cacheManager).isInstanceOf(RedisCacheManager.class);
         assertThat(cacheManager.getCacheNames())
                 .containsExactlyInAnyOrder(
-                        CacheConfig.SKILLS_CACHE,
-                        CacheConfig.DEPARTMENTS_CACHE,
-                        CacheConfig.CANDIDATES_CACHE,
-                        CacheConfig.DEPARTMENT_HISTORY_CACHE
+                        RedisCacheConfig.SKILLS_CACHE,
+                        RedisCacheConfig.DEPARTMENTS_CACHE,
+                        RedisCacheConfig.CANDIDATES_CACHE,
+                        RedisCacheConfig.DEPARTMENT_HISTORY_CACHE
                 );
         assertThat(cacheManager.getCache("whereabouts")).isNull();
         assertThat(cacheManager.getCache("compensation")).isNull();

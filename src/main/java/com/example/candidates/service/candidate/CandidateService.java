@@ -1,6 +1,6 @@
 package com.example.candidates.service.candidate;
 
-import com.example.candidates.config.cache.CacheConfig;
+import com.example.candidates.config.cache.RedisCacheConfig;
 import com.example.candidates.domain.candidate.Candidate;
 import com.example.candidates.domain.department.CandidateDepartmentHistory;
 import com.example.candidates.domain.candidate.CandidateStatus;
@@ -140,7 +140,7 @@ public class CandidateService {
     }
 
     @Transactional(readOnly = true)
-    @Cacheable(cacheNames = CacheConfig.CANDIDATES_CACHE, key = "#id", condition = "!#includeArchived")
+    @Cacheable(cacheNames = RedisCacheConfig.CANDIDATES_CACHE, key = "#id", condition = "!#includeArchived")
     public CandidateResponse getById(Long id, boolean includeArchived) {
         Candidate candidate = candidateRepository.findWithSkillsById(id)
                 .filter(c -> includeArchived || !c.isArchived())
@@ -406,8 +406,8 @@ public class CandidateService {
     @Transactional
     @PreAuthorize("hasAnyRole('HR', 'ADMIN', 'RECRUITER')")
     @Caching(evict = {
-            @CacheEvict(cacheNames = CacheConfig.CANDIDATES_CACHE, key = "#id"),
-            @CacheEvict(cacheNames = CacheConfig.DEPARTMENT_HISTORY_CACHE, key = "#id")
+            @CacheEvict(cacheNames = RedisCacheConfig.CANDIDATES_CACHE, key = "#id"),
+            @CacheEvict(cacheNames = RedisCacheConfig.DEPARTMENT_HISTORY_CACHE, key = "#id")
     })
     public CandidateResponse update(Long id, CandidateRequest request) {
         Candidate candidate = candidateRepository.findWithSkillsById(id)
@@ -457,7 +457,7 @@ public class CandidateService {
 
     @Transactional
     @PreAuthorize("hasAnyRole('HR', 'ADMIN', 'RECRUITER')")
-    @CacheEvict(cacheNames = CacheConfig.CANDIDATES_CACHE, key = "#id")
+    @CacheEvict(cacheNames = RedisCacheConfig.CANDIDATES_CACHE, key = "#id")
     public CandidateResponse updateStatus(Long id, CandidateStatus status, Long expectedVersion) {
         Candidate candidate = candidateRepository.findWithSkillsById(id)
                 .filter(c -> !c.isArchived())
@@ -470,7 +470,7 @@ public class CandidateService {
 
     @Transactional
     @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
-    @CacheEvict(cacheNames = CacheConfig.CANDIDATES_CACHE, key = "#id")
+    @CacheEvict(cacheNames = RedisCacheConfig.CANDIDATES_CACHE, key = "#id")
     public void archive(Long id) {
         Candidate candidate = candidateRepository.findById(id)
                 .filter(c -> !c.isArchived())
@@ -481,7 +481,7 @@ public class CandidateService {
 
     @Transactional
     @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
-    @CacheEvict(cacheNames = CacheConfig.CANDIDATES_CACHE, key = "#id")
+    @CacheEvict(cacheNames = RedisCacheConfig.CANDIDATES_CACHE, key = "#id")
     public CandidateResponse restore(Long id) {
         Candidate candidate = candidateRepository.findWithSkillsById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found with id: " + id));

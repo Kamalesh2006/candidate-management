@@ -35,12 +35,16 @@ spring:
         default_batch_fetch_size: 50
 
   cache:
-    type: simple
-    cache-names:
-      - skills
-      - departments
-      - candidates
-      - departmentHistory
+    type: redis
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      timeout: ${REDIS_TIMEOUT:2s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
 
   flyway:
     enabled: true
@@ -94,9 +98,7 @@ app:
     retention-days: ${CLEANUP_RETENTION_DAYS:30}
     batch-size: ${CLEANUP_BATCH_SIZE:100}
   cache:
-    candidates-max-size: ${CACHE_CANDIDATES_MAX_SIZE:5000}
+    key-prefix: ${REDIS_KEY_PREFIX:candidate-mgmt:}
     candidates-ttl: ${CACHE_CANDIDATES_TTL:5m}
-    department-history-max-size: ${CACHE_DEPT_HISTORY_MAX_SIZE:5000}
     department-history-ttl: ${CACHE_DEPT_HISTORY_TTL:10m}
-    catalog-max-size: ${CACHE_CATALOG_MAX_SIZE:100}
     catalog-ttl: ${CACHE_CATALOG_TTL:1h}

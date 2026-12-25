@@ -1,45 +1,65 @@
 package com.example.candidates.config.cache;
 
+import com.example.candidates.dto.candidate.CandidateResponse;
+import com.example.candidates.dto.department.DepartmentHistoryResponse;
+import com.example.candidates.dto.department.DepartmentResponse;
+import com.fasterxml.jackson.databind.JavaType;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cache.Cache;
-import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.CachingConfigurer;
 import org.springframework.cache.annotation.EnableCaching;
-import org.springframework.cache.support.SimpleCacheManager;
+import org.springframework.cache.interceptor.CacheErrorHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.data.redis.cache.BatchStrategies;
+import org.springframework.data.redis.cache.RedisCacheConfiguration;
+import org.springframework.data.redis.cache.RedisCacheManager;
+import org.springframework.data.redis.cache.RedisCacheWriter;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.serializer.Jackson2JsonRedisSerializer;
+import org.springframework.data.redis.serializer.RedisSerializationContext;
+import org.springframework.data.redis.serializer.StringRedisSerializer;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.Callable;
+import java.util.Map;
 
 /**
- * Configures Spring's read cache layer.
+ * Configures Redis as the sole distributed read cache layer.
  *
- * <p>What is cached (all immutable DTOs/lists safe for every authenticated role):
+ * <p>What is cached (immutable DTOs/lists safe for every authenticated role):
  * <ul>
  *   <li>{@code skills} &amp; {@code departments}: bounded reference catalogs</li>
- *   <li>{@code candidates}: core {@code CandidateResponse} by ID (active records only)</li>
+ *   <li>{@code candidates}: core {@link CandidateResponse} by ID (active records only)</li>
  *   <li>{@code departmentHistory}: candidate assignment history by candidate ID</li>
  * </ul>
  *
- * <p>What is intentionally NOT cached:
+ * <p>What is intentionally NOT cached (enforced via {@code disableCreateOnMissingCache()}):
  * <ul>
  *   <li>{@code whereabouts}: role-redacted (HR/ADMIN see full street address; RECRUITER does not)</li>
  *   <li>{@code compensation}: strictly restricted salary data</li>
  *   <li>Dynamic search/filter endpoints: high key cardinality and role-checked filters</li>
  * </ul>
  *
- * <p>Each {@link BoundedTtlCache} is wrapped with transaction-aware commit deferral so cache
- * puts and evictions execute only after the enclosing DB transaction commits (preventing stale
- * entries on rollback). For multi-instance deployments, add {@code spring-boot-starter-data-redis}
- * and set {@code spring.cache.type=redis}; this bean backs off automatically.
+ * <p>Design highlights:
+ * <ul>
+ *   <li>Per-cache typed {@link Jackson2JsonRedisSerializer} supports Java {@code record}s ({@code final}),
+ *       stores clean JSON with zero {@code @class} metadata, and handles {@code Instant}/{@code LocalDate}.</li>
+ *   <li>{@code BatchStrategies.scan(1000)} makes {@code clear()} non-blocking (uses {@code SCAN}, not {@code KEYS}).</li>
+ *   <li>{@code transactionAware()} defers cache writes/evictions until {@code afterCommit} (no rollback pollution).</li>
+ *   <li>Resilient {@link CacheErrorHandler} falls back to MySQL if Redis is temporarily unreachable.</li>
+ * </ul>
  */
 @Configuration
 @EnableCaching
-public class CacheConfig {
+public class CacheConfig implements CachingConfigurer {
+
+    private static final Logger log = LoggerFactory.getLogger(CacheConfig.class);
 
     public static final String SKILLS_CACHE = "skills";
     public static final String DEPARTMENTS_CACHE = "departments";
@@ -47,99 +67,93 @@ public class CacheConfig {
     public static final String DEPARTMENT_HISTORY_CACHE = "departmentHistory";
 
     @Bean
-    @ConditionalOnProperty(name = "spring.cache.type", havingValue = "simple", matchIfMissing = true)
-    public CacheManager cacheManager(
-            @Value("${app.cache.candidates-max-size:5000}") int candidatesMaxSize,
+    public RedisCacheManager cacheManager(
+            RedisConnectionFactory connectionFactory,
+            @Value("${app.cache.key-prefix:candidate-mgmt:}") String keyPrefix,
             @Value("${app.cache.candidates-ttl:5m}") Duration candidatesTtl,
-            @Value("${app.cache.department-history-max-size:5000}") int departmentHistoryMaxSize,
             @Value("${app.cache.department-history-ttl:10m}") Duration departmentHistoryTtl,
-            @Value("${app.cache.catalog-max-size:100}") int catalogMaxSize,
             @Value("${app.cache.catalog-ttl:1h}") Duration catalogTtl
     ) {
-        SimpleCacheManager manager = new SimpleCacheManager();
-        manager.setCaches(List.of(
-                txAware(new BoundedTtlCache(SKILLS_CACHE, catalogMaxSize, catalogTtl)),
-                txAware(new BoundedTtlCache(DEPARTMENTS_CACHE, catalogMaxSize, catalogTtl)),
-                txAware(new BoundedTtlCache(CANDIDATES_CACHE, candidatesMaxSize, candidatesTtl)),
-                txAware(new BoundedTtlCache(DEPARTMENT_HISTORY_CACHE, departmentHistoryMaxSize, departmentHistoryTtl))
-        ));
-        manager.initializeCaches();
-        return manager;
-    }
+        ObjectMapper redisMapper = new ObjectMapper()
+                .registerModule(new JavaTimeModule())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
-    private static Cache txAware(Cache delegate) {
-        return new TransactionAwareCache(delegate);
+        JavaType stringListType = redisMapper.getTypeFactory()
+                .constructCollectionType(List.class, String.class);
+        JavaType departmentListType = redisMapper.getTypeFactory()
+                .constructCollectionType(List.class, DepartmentResponse.class);
+        JavaType historyListType = redisMapper.getTypeFactory()
+                .constructCollectionType(List.class, DepartmentHistoryResponse.class);
+
+        Map<String, RedisCacheConfiguration> cacheConfigs = Map.of(
+                SKILLS_CACHE, typedCacheConfig(keyPrefix, catalogTtl, redisMapper, stringListType),
+                DEPARTMENTS_CACHE, typedCacheConfig(keyPrefix, catalogTtl, redisMapper, departmentListType),
+                CANDIDATES_CACHE, typedCacheConfig(keyPrefix, candidatesTtl, redisMapper, redisMapper.constructType(CandidateResponse.class)),
+                DEPARTMENT_HISTORY_CACHE, typedCacheConfig(keyPrefix, departmentHistoryTtl, redisMapper, historyListType)
+        );
+
+        RedisCacheWriter cacheWriter = RedisCacheWriter.nonLockingRedisCacheWriter(
+                connectionFactory,
+                BatchStrategies.scan(1000)
+        );
+
+        return RedisCacheManager.builder(cacheWriter)
+                .cacheDefaults(baseCacheConfig(keyPrefix, candidatesTtl))
+                .withInitialCacheConfigurations(cacheConfigs)
+                .disableCreateOnMissingCache()
+                .transactionAware()
+                .build();
     }
 
     /**
-     * Defers cache writes and evictions until {@code afterCommit} when a Spring transaction is
-     * active (equivalent to {@code TransactionAwareCacheManagerProxy} without requiring
-     * {@code spring-context-support}).
+     * Graceful degradation: if Redis is down or times out, log a warning (no PII/key payloads)
+     * and let requests fall back to the primary MySQL database instead of failing with 500.
      */
-    private static final class TransactionAwareCache implements Cache {
-
-        private final Cache delegate;
-
-        private TransactionAwareCache(Cache delegate) {
-            this.delegate = delegate;
-        }
-
-        @Override
-        public String getName() {
-            return delegate.getName();
-        }
-
-        @Override
-        public Object getNativeCache() {
-            return delegate.getNativeCache();
-        }
-
-        @Override
-        public ValueWrapper get(Object key) {
-            return delegate.get(key);
-        }
-
-        @Override
-        public <T> T get(Object key, Class<T> type) {
-            return delegate.get(key, type);
-        }
-
-        @Override
-        public <T> T get(Object key, Callable<T> valueLoader) {
-            return delegate.get(key, valueLoader);
-        }
-
-        @Override
-        public void put(Object key, Object value) {
-            runAfterCommit(() -> delegate.put(key, value));
-        }
-
-        @Override
-        public ValueWrapper putIfAbsent(Object key, Object value) {
-            return delegate.putIfAbsent(key, value);
-        }
-
-        @Override
-        public void evict(Object key) {
-            runAfterCommit(() -> delegate.evict(key));
-        }
-
-        @Override
-        public void clear() {
-            runAfterCommit(delegate::clear);
-        }
-
-        private static void runAfterCommit(Runnable action) {
-            if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override
-                    public void afterCommit() {
-                        action.run();
-                    }
-                });
-            } else {
-                action.run();
+    @Override
+    public CacheErrorHandler errorHandler() {
+        return new CacheErrorHandler() {
+            @Override
+            public void handleCacheGetError(RuntimeException ex, Cache cache, Object key) {
+                log.warn("REDIS_CACHE_GET_ERROR cache={} reason={}", cacheName(cache), ex.getClass().getSimpleName());
             }
-        }
+
+            @Override
+            public void handleCachePutError(RuntimeException ex, Cache cache, Object key, Object value) {
+                log.warn("REDIS_CACHE_PUT_ERROR cache={} reason={}", cacheName(cache), ex.getClass().getSimpleName());
+            }
+
+            @Override
+            public void handleCacheEvictError(RuntimeException ex, Cache cache, Object key) {
+                log.warn("REDIS_CACHE_EVICT_ERROR cache={} reason={}", cacheName(cache), ex.getClass().getSimpleName());
+            }
+
+            @Override
+            public void handleCacheClearError(RuntimeException ex, Cache cache) {
+                log.warn("REDIS_CACHE_CLEAR_ERROR cache={} reason={}", cacheName(cache), ex.getClass().getSimpleName());
+            }
+
+            private String cacheName(Cache cache) {
+                return cache != null ? cache.getName() : "unknown";
+            }
+        };
+    }
+
+    private RedisCacheConfiguration baseCacheConfig(String keyPrefix, Duration ttl) {
+        return RedisCacheConfiguration.defaultCacheConfig()
+                .entryTtl(ttl)
+                .disableCachingNullValues()
+                .prefixCacheNameWith(keyPrefix)
+                .serializeKeysWith(RedisSerializationContext.SerializationPair.fromSerializer(new StringRedisSerializer()));
+    }
+
+    private <T> RedisCacheConfiguration typedCacheConfig(
+            String keyPrefix,
+            Duration ttl,
+            ObjectMapper mapper,
+            JavaType javaType
+    ) {
+        Jackson2JsonRedisSerializer<T> serializer = new Jackson2JsonRedisSerializer<>(mapper, javaType);
+        return baseCacheConfig(keyPrefix, ttl)
+                .serializeValuesWith(RedisSerializationContext.SerializationPair.fromSerializer(serializer));
     }
 }

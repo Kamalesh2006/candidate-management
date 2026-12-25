@@ -11,6 +11,7 @@ No global Maven installation is required — the project bundles the Maven Wrapp
 |---|---|---|
 | **Java (JDK)** | **21 LTS** (recommended) | `java -version` |
 | **MySQL Server** | **8.0+** | `mysql --version` |
+| **Redis Server** | **6.0+** *(optional locally — app falls back to MySQL if unreachable)* | `redis-cli ping` |
 | **Internet** *(first run only)* | Downloads Maven & dependencies once | — |
 
 > **Optional Docker alternative:** If you have Docker instead of a local MySQL install, you can start MySQL 8 with:
@@ -83,6 +84,10 @@ export DB_USERNAME=candidate_app
 export DB_PASSWORD=change_me_local
 export DB_USE_SSL=false
 export SERVER_PORT=8080
+export REDIS_HOST=localhost
+export REDIS_PORT=6379
+export REDIS_PASSWORD=
+export REDIS_KEY_PREFIX=candidate-mgmt:
 ```
 
 #### Windows (PowerShell)
