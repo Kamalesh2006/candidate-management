@@ -4,11 +4,13 @@ FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 
 # Use the image's bundled Maven instead of mvnw, so the build never downloads a Maven distribution
+# Resolve dependencies via Google's Maven Central mirror: repo.maven.apache.org rate-limits (429) shared build IPs
+RUN printf '<settings><mirrors><mirror><id>google-maven-central</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2/</url></mirror></mirrors></settings>' > /usr/share/maven/ref/settings-docker.xml
 COPY pom.xml ./
 
 # Copy application source and build executable fat JAR
 COPY src src
-RUN mvn -B -DskipTests clean package
+RUN mvn -B -s /usr/share/maven/ref/settings-docker.xml -DskipTests clean package
 
 FROM eclipse-temurin:21-jre-jammy AS runtime
 WORKDIR /app
