@@ -232,6 +232,7 @@
   function applyRoleUi() {
     var roleLabel = primaryRoleLabel();
     el('nav-user-role').textContent = state.username ? state.username + ' · ' + roleLabel : roleLabel;
+    el('export-csv-btn').hidden = !isHrOrAdmin();
     el('open-csv-btn').hidden = !isHrOrAdmin();
     el('open-add-btn').hidden = !canWriteCandidate();
 
@@ -645,7 +646,7 @@
       } else {
         saved = await apiFetch('/api/v1/candidates', {
           method: 'POST',
-          headers: { 'X-Idempotency-Key': uuid() },
+          headers: { 'Idempotency-Key': uuid() },
           body: JSON.stringify(payload)
         });
         showToast('Candidate created.', 'success');
@@ -712,7 +713,7 @@
       badge.className = 'app-badge ' + (
         job.status === 'COMPLETED' ? 'bg-success-container text-on-success-container' :
         job.status === 'FAILED' ? 'bg-error-container text-on-error-container' :
-        job.status === 'PARTIALLY_COMPLETED' ? 'bg-warning-container text-on-warning-container' :
+        job.status === 'COMPLETED_WITH_ERRORS' ? 'bg-warning-container text-on-warning-container' :
         'bg-secondary-container text-on-secondary-container'
       );
 
@@ -724,8 +725,16 @@
       el('csv-failed').textContent = String(job.failedRows || 0);
 
       if (job.status === 'PENDING' || job.status === 'PROCESSING') {
-        state.csvPollTimer = setTimeout(function () { pollImportJob(jobId); }, 1500);
+        state.csvPollTimer = setTimeout(function () { pollImportJob(jobId); }, 1000);
         return;
+      }
+
+      if (job.status === 'COMPLETED') {
+        showToast('Import complete: ' + job.succeededRows + ' candidates added.', 'success');
+      } else if (job.status === 'COMPLETED_WITH_ERRORS') {
+        showToast('Import finished: ' + job.succeededRows + ' added, ' + job.failedRows + ' failed.', 'error');
+      } else if (job.status === 'FAILED') {
+        showToast(job.errorMessage || 'Import job failed.', 'error');
       }
 
       if (job.failedRows > 0) {
@@ -1041,6 +1050,56 @@
       }
     });
 
+    // CSV export
+    el('export-csv-btn').addEventListener('click', async function () {
+      var btn = el('export-csv-btn');
+      btn.disabled = true;
+      try {
+        var params = new URLSearchParams();
+        var q = el('search-input').value.trim();
+        var dept = el('dept-filter').value;
+        var status = el('status-filter').value;
+        var archivedMode = el('archive-filter').value;
+        if (q) params.set('q', q);
+        var filters = [];
+        if (dept) filters.push({ filterBy: 'department', operation: '=', value: dept });
+        if (status) filters.push({ filterBy: 'status', operation: '=', value: status });
+        if (archivedMode === 'archived') filters.push({ filterBy: 'archived', operation: '=', value: true });
+        if (filters.length > 0) params.set('filterBy', JSON.stringify(filters));
+        params.set('sortBy', 'updatedAt');
+        params.set('sortDir', 'desc');
+
+        var res = await fetch('/api/v1/candidates/export?' + params.toString(), {
+          headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
+        });
+        if (res.status === 401) {
+          clearSession();
+          showLoginView('Your session expired. Please sign in again.');
+          return;
+        }
+        if (!res.ok) {
+          var errText = await res.text();
+          var errData = null;
+          try { errData = JSON.parse(errText); } catch (e) {}
+          throw new Error(formatApiError(errData, 'Export failed (' + res.status + ')'));
+        }
+        var blob = await res.blob();
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'candidates-' + new Date().toISOString().slice(0, 10) + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Candidates exported to CSV.', 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     // CSV modal
     el('open-csv-btn').addEventListener('click', function () {
       stopCsvPolling();
@@ -1059,22 +1118,6 @@
       el('csv-selected-name').textContent = file ? (file.name + ' (' + Math.ceil(file.size / 1024) + ' KB)') : '';
       el('csv-upload-btn').disabled = !file;
       el('csv-error').hidden = true;
-    });
-    el('download-sample-csv-btn').addEventListener('click', function () {
-      var sample = [
-        'firstName,lastName,email,yearsExperience,currentTitle,currentCompany,status,currentDepartmentCode,skills',
-        'Siddharth,Joshi,siddharth.joshi@example.com,6.0,Staff SRE,CloudScale,NEW,PLATFORM,Linux;Kubernetes;Go',
-        'Kavya,Reddy,kavya.reddy@example.com,4.5,Product Engineer,WebLabs,SCREENING,PRODUCT,React;TypeScript;Java'
-      ].join('\n');
-      var blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
-      var url = URL.createObjectURL(blob);
-      var a = document.createElement('a');
-      a.href = url;
-      a.download = 'sample-candidates.csv';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
     });
     el('csv-upload-btn').addEventListener('click', async function () {
       if (!state.csvFile) return;

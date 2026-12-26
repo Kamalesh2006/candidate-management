@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Smart pre-commit hook: runs targeted unit/integration tests for staged API/backend files
+# and static JS/CSS checks for staged UI files.
+# Enable once per clone with: git config core.hooksPath .githooks
+
+set -euo pipefail
+
+STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [[ -z "${STAGED_FILES}" ]]; then
+  exit 0
+fi
+
+RUN_FULL_MAVEN=0
+RUN_UI_CHECKS=0
+TEST_CLASSES=()
+
+add_test() {
+  local test_name="$1"
+  local existing
+  for existing in "${TEST_CLASSES[@]:-}"; do
+    if [[ "${existing}" == "${test_name}" ]]; then
+      return
+    fi
+  done
+  TEST_CLASSES+=("${test_name}")
+}
+
+while IFS= read -r file; do
+  case "${file}" in
+    pom.xml|src/main/resources/application*.yml|src/main/resources/db/migration/*)
+      RUN_FULL_MAVEN=1
+      ;;
+    src/main/java/com/example/candidates/controller/candidate/*|\
+    src/main/java/com/example/candidates/service/candidate/*|\
+    src/main/java/com/example/candidates/domain/candidate/*|\
+    src/main/java/com/example/candidates/dto/candidate/*|\
+    src/main/java/com/example/candidates/repository/candidate/*|\
+    src/main/java/com/example/candidates/dto/filter/*|\
+    src/main/java/com/example/candidates/repository/filter/*|\
+    src/main/java/com/example/candidates/validation/*)
+      add_test "CandidateValidationTest"
+      add_test "CandidateServiceTest"
+      add_test "CandidateApiIntegrationTest"
+      add_test "CandidateRepositoryIntegrationTest"
+      ;;
+    src/main/java/com/example/candidates/controller/department/*|\
+    src/main/java/com/example/candidates/domain/department/*|\
+    src/main/java/com/example/candidates/dto/department/*|\
+    src/main/java/com/example/candidates/repository/department/*)
+      add_test "CandidateApiIntegrationTest"
+      add_test "CandidateRepositoryIntegrationTest"
+      ;;
+    src/main/java/com/example/candidates/controller/imports/*|\
+    src/main/java/com/example/candidates/service/imports/*|\
+    src/main/java/com/example/candidates/domain/imports/*|\
+    src/main/java/com/example/candidates/dto/imports/*|\
+    src/main/java/com/example/candidates/repository/imports/*)
+      add_test "CandidateBulkImportIntegrationTest"
+      ;;
+    src/main/java/com/example/candidates/controller/auth/*|\
+    src/main/java/com/example/candidates/service/auth/*|\
+    src/main/java/com/example/candidates/config/security/*|\
+    src/main/java/com/example/candidates/dto/auth/*|\
+    src/main/java/com/example/candidates/security/*)
+      add_test "JwtAuthIntegrationTest"
+      add_test "RequestSecurityFilterTest"
+      add_test "EnvironmentProfileTest"
+      ;;
+    src/main/java/com/example/candidates/service/idempotency/*|\
+    src/main/java/com/example/candidates/domain/idempotency/*|\
+    src/main/java/com/example/candidates/repository/idempotency/*)
+      add_test "IdempotencyIntegrationTest"
+      ;;
+    src/main/java/com/example/candidates/service/messaging/*|\
+    src/main/java/com/example/candidates/domain/outbox/*|\
+    src/main/java/com/example/candidates/config/kafka/*|\
+    src/main/java/com/example/candidates/dto/event/*)
+      add_test "CandidateKafkaPipelineIntegrationTest"
+      ;;
+    src/main/java/com/example/candidates/service/search/*|\
+    src/main/java/com/example/candidates/domain/search/*|\
+    src/main/java/com/example/candidates/repository/search/*|\
+    src/main/java/com/example/candidates/config/elasticsearch/*)
+      add_test "CandidateSearchIndexServiceTest"
+      ;;
+    src/main/java/com/example/candidates/config/cache/*)
+      add_test "RedisCacheIntegrationTest"
+      ;;
+    src/main/java/com/example/candidates/config/logging/*)
+      add_test "LoggingAspectIntegrationTest"
+      ;;
+    src/main/java/com/example/candidates/config/scheduler/*|\
+    src/main/java/com/example/candidates/service/scheduler/*)
+      add_test "ArchivedCandidateCleanupJobIntegrationTest"
+      add_test "MultiPodLockingIntegrationTest"
+      add_test "EnvironmentProfileTest"
+      ;;
+    src/main/java/com/example/candidates/exception/*)
+      add_test "GlobalExceptionHandlerTest"
+      ;;
+    src/main/java/com/example/candidates/*)
+      RUN_FULL_MAVEN=1
+      ;;
+    src/main/resources/static/*)
+      RUN_UI_CHECKS=1
+      ;;
+  esac
+done <<< "${STAGED_FILES}"
+
+if [[ "${RUN_UI_CHECKS}" -eq 1 ]]; then
+  echo "[pre-commit] Checking static UI (JS syntax + CSS utility class coverage)..."
+  if command -v node >/dev/null 2>&1; then
+    node --check src/main/resources/static/app.js
+  fi
+  python3 - <<'PY'
+import re
+css = open('src/main/resources/static/styles.css').read()
+defined = set(re.findall(r'\.([a-zA-Z0-9_-]+)', css))
+html = open('src/main/resources/static/index.html').read()
+js = open('src/main/resources/static/app.js').read()
+used = set()
+for m in re.findall(r'class="([^"]+)"', html + js):
+    for cls in m.split():
+        if re.match(r'^[a-zA-Z][a-zA-Z0-9_-]*$', cls):
+            used.add(cls)
+missing = sorted(used - defined - {'material-symbols-outlined', 'demo-fill-btn'})
+if missing:
+    raise SystemExit(f"[pre-commit] Missing CSS classes: {missing}")
+print("[pre-commit] CSS/JS checks passed.")
+PY
+fi
+
+if [[ "${RUN_FULL_MAVEN}" -eq 1 ]]; then
+  echo "[pre-commit] Core/config changes detected — running full Maven test suite..."
+  ./mvnw -q test
+elif [[ "${#TEST_CLASSES[@]}" -gt 0 ]]; then
+  JOINED="$(IFS=,; echo "${TEST_CLASSES[*]}")"
+  echo "[pre-commit] Running targeted API tests: ${JOINED}"
+  ./mvnw -q test -Dtest="${JOINED}"
+fi
+
+echo "[pre-commit] All checks passed."

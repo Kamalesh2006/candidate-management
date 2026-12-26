@@ -48,6 +48,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -67,6 +68,8 @@ public class CandidateService {
 
     public static final int DEFAULT_PAGE_SIZE = 20;
     public static final int MAX_PAGE_SIZE = 100;
+    public static final int MAX_EXPORT_ROWS = 10_000;
+    private static final int EXPORT_BATCH_SIZE = 250;
     public static final int MAX_OFFSET = 10_000;
     public static final int MAX_QUERY_LENGTH = 100;
     public static final int MAX_SKILL_FILTERS = 10;
@@ -502,6 +505,81 @@ public class CandidateService {
         Candidate saved = candidateRepository.saveAndFlush(candidate);
         outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_RESTORED, saved.getId());
         return CandidateResponse.from(saved);
+    }
+
+    @Transactional(readOnly = true)
+    @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
+    public byte[] exportCsv(CandidateSearchCriteria criteria, String sortBy, String sortDir) {
+        validateSearchGuardrails(criteria);
+        enforceFilterAccessControl(criteria);
+        String field = (sortBy == null || sortBy.isBlank()) ? "updatedAt" : resolveSortableField(sortBy);
+        if (!ALLOWED_SORT_FIELDS.contains(field)) {
+            throw new InvalidRequestException(
+                    "Invalid sort field '" + sortBy + "'. Allowed fields: " + ALLOWED_SORT_FIELDS
+            );
+        }
+        Sort sort = singleFieldSort(field, parseSortDirection(sortDir));
+        Specification<Candidate> spec = CandidateSpecifications.matching(criteria);
+
+        StringBuilder sb = new StringBuilder(4096);
+        sb.append("firstName,lastName,email,phone,currentTitle,currentCompany,")
+                .append("yearsExperience,status,currentDepartmentCode,resumeUrl,notes,skills\r\n");
+
+        int exported = 0;
+        int page = 0;
+        while (exported < MAX_EXPORT_ROWS) {
+            int remaining = MAX_EXPORT_ROWS - exported;
+            int batchSize = Math.min(EXPORT_BATCH_SIZE, remaining);
+            Page<Candidate> batch = candidateRepository.findAll(spec, PageRequest.of(page, batchSize, sort));
+            for (Candidate c : batch.getContent()) {
+                String deptCode = c.getCurrentDepartment() != null ? c.getCurrentDepartment().getCode() : "";
+                String skillsJoined = c.getSkills().stream()
+                        .map(Skill::getName)
+                        .sorted(String::compareToIgnoreCase)
+                        .collect(java.util.stream.Collectors.joining(";"));
+
+                sb.append(csvEscape(c.getFirstName(), true)).append(',')
+                        .append(csvEscape(c.getLastName(), true)).append(',')
+                        .append(csvEscape(c.getEmail(), true)).append(',')
+                        .append(csvEscape(c.getPhone(), false)).append(',')
+                        .append(csvEscape(c.getCurrentTitle(), true)).append(',')
+                        .append(csvEscape(c.getCurrentCompany(), true)).append(',')
+                        .append(c.getYearsExperience() != null ? c.getYearsExperience().toPlainString() : "0.0").append(',')
+                        .append(c.getStatus().name()).append(',')
+                        .append(csvEscape(deptCode, true)).append(',')
+                        .append(csvEscape(c.getResumeUrl(), true)).append(',')
+                        .append(csvEscape(c.getNotes(), true)).append(',')
+                        .append(csvEscape(skillsJoined, true))
+                        .append("\r\n");
+                exported++;
+            }
+            if (!batch.hasNext()) {
+                break;
+            }
+            page++;
+        }
+        return sb.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private String csvEscape(String raw, boolean guardFormula) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        String value = raw;
+        if (guardFormula) {
+            char first = value.charAt(0);
+            if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+                value = "'" + value;
+            }
+        }
+        boolean needsQuotes = value.indexOf(',') >= 0
+                || value.indexOf('"') >= 0
+                || value.indexOf('\n') >= 0
+                || value.indexOf('\r') >= 0;
+        if (needsQuotes) {
+            return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+        return value;
     }
 
     @Transactional(readOnly = true)

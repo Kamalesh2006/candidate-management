@@ -127,6 +127,10 @@
         </div>
 
         <div class="d-flex flex-wrap items-center gap-8px">
+          <button id="export-csv-btn" type="button" class="app-btn app-btn-secondary" hidden>
+            <span class="material-symbols-outlined fs-18px" aria-hidden="true">download</span>
+            <span>Export CSV</span>
+          </button>
           <button id="open-csv-btn" type="button" class="app-btn app-btn-secondary" hidden>
             <span class="material-symbols-outlined fs-18px" aria-hidden="true">upload_file</span>
             <span>Import CSV</span>
@@ -341,6 +345,27 @@
             </div>
             <p id="detail-notes" class="fs-14px lh-20px text-muted text-break">No notes added.</p>
           </section>
+
+          <!-- Whereabouts & Compensation Row -->
+          <div class="d-grid grid-cols-1 md-grid-cols-2 gap-24px">
+            <!-- Whereabouts Card (HR/ADMIN/RECRUITER) -->
+            <section id="whereabouts-card" class="rounded-8px border-1px border-outline-variant bg-surface-lowest p-24px">
+              <div class="d-flex items-center justify-between mb-12px">
+                <h2 class="font-headline fs-18px fw-600 lh-24px">Whereabouts</h2>
+                <button id="open-whereabouts-btn" type="button" hidden class="app-btn app-btn-secondary app-btn-sm">Edit</button>
+              </div>
+              <div id="whereabouts-content" class="fs-14px text-muted">Loading...</div>
+            </section>
+
+            <!-- Compensation Card (HR/ADMIN only) -->
+            <section id="compensation-card" class="rounded-8px border-1px border-outline-variant bg-surface-lowest p-24px">
+              <div class="d-flex items-center justify-between mb-12px">
+                <h2 class="font-headline fs-18px fw-600 lh-24px">Compensation</h2>
+                <button id="open-compensation-btn" type="button" hidden class="app-btn app-btn-secondary app-btn-sm">Edit</button>
+              </div>
+              <div id="compensation-content" class="fs-14px text-muted">Loading...</div>
+            </section>
+          </div>
         </div>
 
         <!-- Right 4 Columns -->
@@ -378,24 +403,6 @@
                 <dd id="side-updated" class="font-mono fs-12px tabular-nums text-muted">—</dd>
               </div>
             </dl>
-          </section>
-
-          <!-- Whereabouts Card (HR/ADMIN/RECRUITER) -->
-          <section id="whereabouts-card" class="rounded-8px border-1px border-outline-variant bg-surface-lowest p-24px">
-            <div class="d-flex items-center justify-between mb-12px">
-              <h2 class="font-headline fs-18px fw-600 lh-24px">Whereabouts</h2>
-              <button id="open-whereabouts-btn" type="button" hidden class="app-btn app-btn-secondary app-btn-sm">Edit</button>
-            </div>
-            <div id="whereabouts-content" class="fs-14px text-muted">Loading...</div>
-          </section>
-
-          <!-- Compensation Card (HR/ADMIN only) -->
-          <section id="compensation-card" class="rounded-8px border-1px border-outline-variant bg-surface-lowest p-24px">
-            <div class="d-flex items-center justify-between mb-12px">
-              <h2 class="font-headline fs-18px fw-600 lh-24px">Compensation</h2>
-              <button id="open-compensation-btn" type="button" hidden class="app-btn app-btn-secondary app-btn-sm">Edit</button>
-            </div>
-            <div id="compensation-content" class="fs-14px text-muted">Loading...</div>
           </section>
 
           <!-- Role Access Notice -->
@@ -676,7 +683,6 @@
             <span>Choose CSV file</span>
             <input id="csv-file-input" type="file" accept=".csv,text/csv" class="sr-only">
           </label>
-          <button id="download-sample-csv-btn" type="button" class="app-btn app-btn-soft app-btn-sm">Download sample CSV</button>
         </div>
         <span id="csv-selected-name" class="font-mono fs-12px text-muted"></span>
       </div>

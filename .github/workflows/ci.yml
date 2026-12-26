@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  backend-and-static:
+    name: Backend Tests & Static UI Checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check JS syntax & CSS utility class coverage
+        run: |
+          node --check src/main/resources/static/app.js
+          python3 - <<'PY'
+          import re
+          css = open('src/main/resources/static/styles.css').read()
+          defined = set(re.findall(r'\.([a-zA-Z0-9_-]+)', css))
+          html = open('src/main/resources/static/index.html').read()
+          js = open('src/main/resources/static/app.js').read()
+          used = set()
+          for m in re.findall(r'class="([^"]+)"', html + js):
+              for cls in m.split():
+                  if re.match(r'^[a-zA-Z][a-zA-Z0-9_-]*$', cls):
+                      used.add(cls)
+          missing = sorted(used - defined - {'material-symbols-outlined', 'demo-fill-btn'})
+          assert not missing, f"Missing CSS classes: {missing}"
+          print("CSS/JS checks passed.")
+          PY
+
+      - name: Run full Maven unit & integration test suite
+        run: ./mvnw -B test
+
+  e2e-api-and-ui:
+    name: Live API & UI Automation
+    runs-on: ubuntu-latest
+    needs: backend-and-static
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright (Chromium) for UI automation
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Start application in TEST mode with import worker enabled
+        env:
+          APP_ENV: TEST
+          IMPORT_ENABLED: "true"
+          APP_ADMIN_PASSWORD: "${{ vars.TEST_ADMIN_PASSWORD || 'admin123' }}"
+          APP_HR_PASSWORD: "${{ vars.TEST_HR_PASSWORD || 'hr123' }}"
+          APP_RECRUITER_PASSWORD: "${{ vars.TEST_RECRUITER_PASSWORD || 'recruiter123' }}"
+          APP_INTERVIEWER_PASSWORD: "${{ vars.TEST_INTERVIEWER_PASSWORD || 'interviewer123' }}"
+        run: |
+          ./mvnw -q spring-boot:run > /tmp/app.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8080/actuator/health > /dev/null; then
+              echo "Application is up."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Application failed to start:"
+          cat /tmp/app.log
+          exit 1
+
+      - name: Run end-to-end API smoke suite
+        run: bash scripts/test-api.sh
+
+      - name: Run Playwright UI automation suite
+        run: node scripts/test-ui.mjs

@@ -35,6 +35,7 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
     private static final Pattern IMPORT_ERRORS_URI = Pattern.compile("^/api/v1/candidates/imports/\\d+/errors$");
     private static final String IMPORT_UPLOAD_URI = "/api/v1/candidates/imports";
     private static final Set<String> LIST_QUERY_PARAMS = Set.of("q", "filterBy", "page", "size", "cursor", "sortBy", "sortDir");
+    private static final Set<String> EXPORT_QUERY_PARAMS = Set.of("q", "filterBy", "sortBy", "sortDir");
     private static final Set<String> PAGE_QUERY_PARAMS = Set.of("page", "size");
     private static final Set<String> CURSOR_QUERY_PARAMS = Set.of("cursor", "size");
     private static final Set<String> GET_BY_ID_QUERY_PARAMS = Set.of("includeArchived");
@@ -152,6 +153,9 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
         if ("GET".equals(method)) {
             if ("/api/v1/candidates".equals(uri)) {
                 return LIST_QUERY_PARAMS;
+            }
+            if ("/api/v1/candidates/export".equals(uri)) {
+                return EXPORT_QUERY_PARAMS;
             }
             if ("/api/v1/candidates/cursor".equals(uri)) {
                 return CURSOR_QUERY_PARAMS;

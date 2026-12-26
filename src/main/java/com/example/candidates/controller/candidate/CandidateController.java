@@ -18,6 +18,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -205,6 +207,38 @@ public class CandidateController {
     @Operation(summary = "Restore an archived candidate (HR / ADMIN only)")
     public CandidateResponse restore(@PathVariable Long id) {
         return candidateService.restore(id);
+    }
+
+    @GetMapping("/candidates/export")
+    @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
+    @Operation(summary = "Export matching candidates as a UTF-8 CSV file (HR / ADMIN only)")
+    public ResponseEntity<byte[]> exportCsv(
+            @RequestParam(name = "q", required = false) String query,
+            HttpServletRequest servletRequest,
+            @RequestParam(defaultValue = "updatedAt") String sortBy,
+            @RequestParam(defaultValue = "desc") String sortDir
+    ) {
+        List<FilterCondition> dynamicFilters = candidateService.parseFilterByParams(
+                servletRequest.getParameterValues("filterBy")
+        );
+        CandidateSearchCriteria criteria = new CandidateSearchCriteria(
+                query,
+                Set.of(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                List.of(),
+                null,
+                false,
+                dynamicFilters
+        );
+        byte[] csvBytes = candidateService.exportCsv(criteria, sortBy, sortDir);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"candidates.csv\"")
+                .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csvBytes);
     }
 
     @GetMapping("/skills")

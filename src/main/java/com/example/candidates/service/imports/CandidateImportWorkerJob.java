@@ -102,6 +102,7 @@ public class CandidateImportWorkerJob {
     private final Validator validator;
     private final int chunkSize;
     private final Duration leaseDuration;
+    private final boolean workerEnabled;
 
     public CandidateImportWorkerJob(
             ImportJobRepository importJobRepository,
@@ -111,7 +112,8 @@ public class CandidateImportWorkerJob {
             TransactionTemplate transactionTemplate,
             Validator validator,
             @Value("${app.import.chunk-size:250}") int chunkSize,
-            @Value("${app.import.lease-duration:60s}") Duration leaseDuration
+            @Value("${app.import.lease-duration:60s}") Duration leaseDuration,
+            @Value("${app.import.enabled:true}") boolean workerEnabled
     ) {
         this.importJobRepository = importJobRepository;
         this.departmentRepository = departmentRepository;
@@ -121,10 +123,14 @@ public class CandidateImportWorkerJob {
         this.validator = validator;
         this.chunkSize = chunkSize;
         this.leaseDuration = leaseDuration;
+        this.workerEnabled = workerEnabled;
     }
 
     @Scheduled(fixedDelayString = "${app.import.poll-delay-ms:2000}")
     public void runScheduledPoll() {
+        if (!workerEnabled) {
+            return;
+        }
         processNextAvailableJob();
     }
 

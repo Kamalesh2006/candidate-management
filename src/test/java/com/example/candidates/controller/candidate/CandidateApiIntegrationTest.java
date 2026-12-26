@@ -404,6 +404,31 @@ class CandidateApiIntegrationTest {
     }
 
     @Test
+    @WithMockUser(username = "hr", roles = "HR")
+    void exportCsvRespectsFiltersAndRoundTripHeaders() throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/v1/candidates/export")
+                        .param("filterBy", "[{\"columnName\":\"department\",\"operation\":\"=\",\"value\":\"PLATFORM\"}]"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", "attachment; filename=\"candidates.csv\""))
+                .andReturn();
+
+        String csv = result.getResponse().getContentAsString();
+        assertThat(result.getResponse().getContentType()).startsWith("text/csv");
+        assertThat(csv).startsWith("firstName,lastName,email,phone,currentTitle,currentCompany,yearsExperience,status,currentDepartmentCode,resumeUrl,notes,skills");
+        assertThat(csv).contains("karthik.s@example.com");
+        assertThat(csv).contains("sneha.kulkarni@example.com");
+        assertThat(csv).doesNotContain("ananya.rao@example.com");
+        assertThat(csv).doesNotContain("arjun.verma@example.com");
+    }
+
+    @Test
+    @WithMockUser(username = "recruiter", roles = "RECRUITER")
+    void recruiterIsForbiddenFromExportCsv() throws Exception {
+        mockMvc.perform(get("/api/v1/candidates/export"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void openApiDocsArePubliclyAccessible() throws Exception {
         MvcResult result = mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())

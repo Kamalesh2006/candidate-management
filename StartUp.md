@@ -302,7 +302,34 @@ curl -u hr:hr123 -X POST http://localhost:8080/api/v1/candidates/9/restore
 
 ---
 
-## 8. Troubleshooting
+## 8. Automated API/UI Testing, Pre-Commit Hook & CI/CD
+
+### Enable the Smart Pre-Commit Hook (Once per Clone)
+Runs targeted Maven unit/integration tests for whichever API/module you staged (plus JS/CSS checks for static UI changes), blocking commits on any failure:
+```bash
+git config core.hooksPath .githooks
+```
+
+### Live API Smoke Suite (Zero Extra Dependencies)
+Tests every endpoint against a running server (auth/RBAC, CRUD, idempotency replay, validation, search/filter, whereabouts, compensation, department transfers, CSV export, async CSV bulk import, archive/restore):
+```bash
+BASE_URL=http://localhost:8080 bash scripts/test-api.sh
+```
+
+### Automated UI Suite (Playwright)
+```bash
+npm install --no-save playwright && npx playwright install chromium
+BASE_URL=http://localhost:8080 node scripts/test-ui.mjs
+```
+
+### CI Pipeline
+[ci.yml](.github/workflows/ci.yml) runs on every push and pull request to `main`/`master`:
+1. **`backend-and-static`:** JS syntax check, CSS utility class coverage check, and `./mvnw -B test`.
+2. **`e2e-api-and-ui`:** Boots the app in `APP_ENV=TEST IMPORT_ENABLED=true`, runs `scripts/test-api.sh`, and runs `scripts/test-ui.mjs` in headless Chromium.
+
+---
+
+## 9. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
