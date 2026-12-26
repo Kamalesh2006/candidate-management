@@ -519,10 +519,33 @@
   }
 
   function renderPagination(pageData) {
+    var currentPage = (pageData.page || 0) + 1;
     var totalPages = Math.max(pageData.totalPages || 0, 1);
-    el('pagination-summary').textContent = 'Page ' + ((pageData.page || 0) + 1) + ' of ' + totalPages + ' (' + (pageData.totalElements || 0) + ' total)';
+    el('pagination-summary').textContent = 'Page ' + currentPage + ' of ' + totalPages + ' (' + (pageData.totalElements || 0) + ' total)';
     el('prev-page-btn').disabled = !!pageData.first;
     el('next-page-btn').disabled = !!pageData.last;
+    var gotoInput = el('goto-page-input');
+    if (gotoInput) {
+      gotoInput.value = String(currentPage);
+      gotoInput.max = String(totalPages);
+      gotoInput.disabled = totalPages <= 1;
+    }
+    var gotoBtn = el('goto-page-btn');
+    if (gotoBtn) gotoBtn.disabled = totalPages <= 1;
+  }
+
+  function jumpToPage() {
+    var totalPages = Math.max(state.totalPages || 0, 1);
+    var raw = el('goto-page-input').value.trim();
+    var target = parseInt(raw, 10);
+    if (isNaN(target) || target < 1 || target > totalPages) {
+      showToast('Enter a page number between 1 and ' + totalPages + '.', 'error');
+      el('goto-page-input').value = String(state.page + 1);
+      return;
+    }
+    if (target - 1 === state.page) return;
+    state.page = target - 1;
+    loadCandidates();
   }
 
   /* ---------------- CANDIDATE DETAILS ---------------- */
@@ -1059,6 +1082,13 @@
     el('next-page-btn').addEventListener('click', function () {
       state.page += 1;
       loadCandidates();
+    });
+    el('goto-page-btn').addEventListener('click', jumpToPage);
+    el('goto-page-input').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        jumpToPage();
+      }
     });
     el('list-retry-btn').addEventListener('click', loadCandidates);
 
