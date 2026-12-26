@@ -360,7 +360,8 @@ table {
 }
 
 .app-input::placeholder {
-  color: var(--color-on-surface-variant);
+  color: #808A8B;
+  opacity: 1;
 }
 
 .app-input:focus {
@@ -386,6 +387,20 @@ table {
 
 .app-input-error {
   border-color: var(--color-error);
+}
+
+.app-input-error:focus {
+  border-color: var(--color-error);
+  box-shadow: 0 0 0 1px var(--color-error);
+}
+
+.app-field-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--color-error);
+  word-break: break-word;
 }
 
 .app-btn {

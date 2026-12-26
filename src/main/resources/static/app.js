@@ -127,6 +127,151 @@
     return parts.join(' · ') || fallback;
   }
 
+  var CANDIDATE_FIELD_MAP = {
+    firstName: 'form-first-name',
+    lastName: 'form-last-name',
+    email: 'form-email',
+    phone: 'form-phone',
+    yearsExperience: 'form-experience',
+    currentTitle: 'form-title',
+    currentCompany: 'form-company',
+    currentDepartmentCode: 'form-department',
+    status: 'form-status',
+    skills: 'form-skills',
+    resumeUrl: 'form-resume-url',
+    notes: 'form-notes'
+  };
+
+  var WHEREABOUTS_FIELD_MAP = {
+    city: 'wb-city',
+    country: 'wb-country',
+    workMode: 'wb-mode',
+    preferredLocation: 'wb-preferred',
+    addressLine: 'wb-address',
+    state: 'wb-state',
+    postalCode: 'wb-postal'
+  };
+
+  var COMPENSATION_FIELD_MAP = {
+    currentSalary: 'comp-current',
+    expectedSalary: 'comp-expected',
+    currency: 'comp-currency',
+    noticePeriodDays: 'comp-notice'
+  };
+
+  var TRANSFER_FIELD_MAP = {
+    departmentCode: 'tr-department',
+    roleTitle: 'tr-role-title',
+    effectiveDate: 'tr-date',
+    notes: 'tr-notes'
+  };
+
+  function clearInputError(input) {
+    if (!input) return;
+    input.classList.remove('app-input-error');
+    input.removeAttribute('aria-invalid');
+    var errId = input.getAttribute('aria-describedby');
+    if (errId && errId.indexOf('-error') !== -1) {
+      var msgEl = el(errId);
+      if (msgEl && msgEl.parentNode) msgEl.parentNode.removeChild(msgEl);
+      input.removeAttribute('aria-describedby');
+    }
+  }
+
+  function clearFormErrors(form, bannerEl) {
+    if (bannerEl) {
+      bannerEl.textContent = '';
+      bannerEl.hidden = true;
+    }
+    if (!form) return;
+    form.querySelectorAll('.app-input-error').forEach(function (input) {
+      input.classList.remove('app-input-error');
+      input.removeAttribute('aria-invalid');
+      var errId = input.getAttribute('aria-describedby');
+      if (errId && errId.indexOf('-error') !== -1) {
+        input.removeAttribute('aria-describedby');
+      }
+    });
+    form.querySelectorAll('.app-field-error').forEach(function (node) {
+      if (node.parentNode) node.parentNode.removeChild(node);
+    });
+  }
+
+  function showInputError(input, message) {
+    if (!input || !input.parentNode) return false;
+    var errId = input.id + '-error';
+    var existing = el(errId);
+    if (existing) {
+      existing.textContent = message;
+    } else {
+      var p = document.createElement('p');
+      p.id = errId;
+      p.className = 'app-field-error';
+      p.setAttribute('role', 'alert');
+      p.textContent = message;
+      input.insertAdjacentElement('afterend', p);
+    }
+    input.classList.add('app-input-error');
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', errId);
+    return true;
+  }
+
+  function applyFormError(form, bannerEl, err, fieldMap) {
+    clearFormErrors(form, bannerEl);
+    var data = err && err.payload;
+    var fieldErrors = data && data.fieldErrors && typeof data.fieldErrors === 'object'
+      ? data.fieldErrors
+      : null;
+
+    var unmapped = [];
+    var firstInvalid = null;
+
+    if (fieldErrors) {
+      var keys = Object.keys(fieldErrors);
+      keys.forEach(function (key) {
+        var baseKey = key.replace(/\[.*$/, '');
+        var inputId = fieldMap ? fieldMap[key] || fieldMap[baseKey] : null;
+        var input = inputId ? el(inputId) : null;
+        var message = String(fieldErrors[key] || '').trim();
+        if (!message) return;
+        if (input && input.offsetParent !== null && showInputError(input, message)) {
+          if (!firstInvalid) firstInvalid = input;
+        } else {
+          unmapped.push(key + ': ' + message);
+        }
+      });
+
+      if (firstInvalid) {
+        firstInvalid.focus();
+      }
+      if (unmapped.length > 0 && bannerEl) {
+        bannerEl.textContent = unmapped.join(' · ');
+        bannerEl.hidden = false;
+      } else if (!firstInvalid && bannerEl) {
+        bannerEl.textContent = err.message || 'Validation failed.';
+        bannerEl.hidden = false;
+      }
+      return;
+    }
+
+    if (bannerEl) {
+      bannerEl.textContent = err && err.message ? err.message : 'Request failed.';
+      bannerEl.hidden = false;
+    }
+  }
+
+  function wireFieldErrorClear(form) {
+    if (!form) return;
+    function handle(e) {
+      if (e.target && e.target.classList && e.target.classList.contains('app-input-error')) {
+        clearInputError(e.target);
+      }
+    }
+    form.addEventListener('input', handle);
+    form.addEventListener('change', handle);
+  }
+
   function uuid() {
     if (window.crypto && typeof window.crypto.randomUUID === 'function') {
       return window.crypto.randomUUID();
@@ -734,7 +879,7 @@
 
   /* ---------------- CREATE / EDIT DRAWER ---------------- */
   function openCandidateDrawer(candidate) {
-    el('candidate-form-error').hidden = true;
+    clearFormErrors(el('candidate-form'), el('candidate-form-error'));
     el('candidate-form').reset();
     if (candidate) {
       el('drawer-title').textContent = 'Edit ' + candidate.firstName + ' ' + candidate.lastName;
@@ -764,8 +909,9 @@
 
   async function submitCandidateForm(e) {
     e.preventDefault();
+    var form = el('candidate-form');
     var errBox = el('candidate-form-error');
-    errBox.hidden = true;
+    clearFormErrors(form, errBox);
 
     var id = el('form-id').value;
     var expRaw = el('form-experience').value;
@@ -814,8 +960,7 @@
       }
     } catch (err) {
       if (err.message === 'Unauthorized') return;
-      errBox.textContent = err.message;
-      errBox.hidden = false;
+      applyFormError(form, errBox, err, CANDIDATE_FIELD_MAP);
     } finally {
       el('candidate-form-submit').disabled = false;
     }
@@ -1131,6 +1276,10 @@
     // Directory & Detail actions
     el('open-add-btn').addEventListener('click', function () { openCandidateDrawer(null); });
     el('candidate-form').addEventListener('submit', submitCandidateForm);
+    wireFieldErrorClear(el('candidate-form'));
+    wireFieldErrorClear(el('whereabouts-form'));
+    wireFieldErrorClear(el('compensation-form'));
+    wireFieldErrorClear(el('transfer-form'));
 
     async function updateCandidateSkills(nextSkills, successMessage) {
       var c = state.selectedCandidate;
@@ -1266,7 +1415,7 @@
     // Whereabouts modal
     el('open-whereabouts-btn').addEventListener('click', function () {
       var w = state.selectedWhereabouts || {};
-      el('whereabouts-form-error').hidden = true;
+      clearFormErrors(el('whereabouts-form'), el('whereabouts-form-error'));
       el('wb-city').value = w.city || '';
       el('wb-country').value = w.country || '';
       el('wb-mode').value = w.workMode || 'HYBRID';
@@ -1280,7 +1429,7 @@
     el('whereabouts-form').addEventListener('submit', async function (e) {
       e.preventDefault();
       if (!state.selectedCandidate) return;
-      el('whereabouts-form-error').hidden = true;
+      clearFormErrors(el('whereabouts-form'), el('whereabouts-form-error'));
       var payload = {
         city: el('wb-city').value.trim() || null,
         country: el('wb-country').value.trim() || null,
@@ -1302,15 +1451,15 @@
         el('whereabouts-modal').close();
         showToast('Whereabouts updated.', 'success');
       } catch (err) {
-        el('whereabouts-form-error').textContent = err.message;
-        el('whereabouts-form-error').hidden = false;
+        if (err.message === 'Unauthorized') return;
+        applyFormError(el('whereabouts-form'), el('whereabouts-form-error'), err, WHEREABOUTS_FIELD_MAP);
       }
     });
 
     // Compensation modal
     el('open-compensation-btn').addEventListener('click', function () {
       var comp = state.selectedCompensation || {};
-      el('comp-form-error').hidden = true;
+      clearFormErrors(el('compensation-form'), el('comp-form-error'));
       el('comp-current').value = comp.currentSalary != null ? comp.currentSalary : '';
       el('comp-expected').value = comp.expectedSalary != null ? comp.expectedSalary : '';
       el('comp-currency').value = comp.currency || 'INR';
@@ -1320,7 +1469,7 @@
     el('compensation-form').addEventListener('submit', async function (e) {
       e.preventDefault();
       if (!state.selectedCandidate) return;
-      el('comp-form-error').hidden = true;
+      clearFormErrors(el('compensation-form'), el('comp-form-error'));
       var payload = {
         currentSalary: el('comp-current').value === '' ? null : Number(el('comp-current').value),
         expectedSalary: el('comp-expected').value === '' ? null : Number(el('comp-expected').value),
@@ -1337,14 +1486,14 @@
         el('compensation-modal').close();
         showToast('Compensation updated.', 'success');
       } catch (err) {
-        el('comp-form-error').textContent = err.message;
-        el('comp-form-error').hidden = false;
+        if (err.message === 'Unauthorized') return;
+        applyFormError(el('compensation-form'), el('comp-form-error'), err, COMPENSATION_FIELD_MAP);
       }
     });
 
     // Department transfer modal
     el('open-transfer-btn').addEventListener('click', function () {
-      el('transfer-form-error').hidden = true;
+      clearFormErrors(el('transfer-form'), el('transfer-form-error'));
       el('transfer-form').reset();
       if (state.selectedCandidate && state.selectedCandidate.currentTitle) {
         el('tr-role-title').value = state.selectedCandidate.currentTitle;
@@ -1355,7 +1504,7 @@
     el('transfer-form').addEventListener('submit', async function (e) {
       e.preventDefault();
       if (!state.selectedCandidate) return;
-      el('transfer-form-error').hidden = true;
+      clearFormErrors(el('transfer-form'), el('transfer-form-error'));
       var payload = {
         departmentCode: el('tr-department').value,
         roleTitle: el('tr-role-title').value.trim() || null,
@@ -1371,8 +1520,8 @@
         showToast('Department transfer recorded.', 'success');
         await openCandidateDetails(state.selectedCandidate.id, state.selectedCandidate.archived);
       } catch (err) {
-        el('transfer-form-error').textContent = err.message;
-        el('transfer-form-error').hidden = false;
+        if (err.message === 'Unauthorized') return;
+        applyFormError(el('transfer-form'), el('transfer-form-error'), err, TRANSFER_FIELD_MAP);
       }
     });
 
