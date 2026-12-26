@@ -1,39 +1,100 @@
-# Candidate Management API — Startup Guide (`StartUp.md`)
+# Startup Guide (`StartUp.md`)
 
-This guide gets the application running on a fresh laptop with **Java 21** and **MySQL 8.x** (or standalone **H2** via `APP_ENV=TEST` if you want to explore the UI and API immediately without installing MySQL).
-No global Maven installation is required — the project bundles the Maven Wrapper (`./mvnw` / `mvnw.cmd`).
+This guide lets anyone run the **Candidate Management Application** on **Windows, macOS, or Linux** with zero guesswork. No global Maven install is required — the repository bundles the Maven Wrapper (`./mvnw` / `mvnw.cmd`).
 
----
-
-## 1. Prerequisites
-
-| Tool | Required Version | Check Command |
-|---|---|---|
-| **Java (JDK)** | **21 LTS** (recommended) | `java -version` |
-| **MySQL Server** | **8.0+** | `mysql --version` |
-| **Redis Server** | **6.0+** *(optional locally — app falls back to MySQL if unreachable)* | `redis-cli ping` |
-| **Apache Kafka** | **3.6+ (KRaft)** *(optional — set `KAFKA_ENABLED=true` to relay outbox events)* | `docker ps` |
-| **Elasticsearch** | **8.x** *(optional — set `ELASTICSEARCH_ENABLED=true` to sync search index)* | `curl http://localhost:9200` |
-| **Internet** *(first run only)* | Downloads Maven & dependencies once | — |
-
-> **Optional Docker alternative:** If you have Docker instead of a local MySQL install, you can start MySQL 8 with:
-> ```bash
-> docker run --name candidate-mysql \
->   -e MYSQL_ROOT_PASSWORD=rootpass \
->   -e MYSQL_DATABASE=candidate_db \
->   -e MYSQL_USER=candidate_app \
->   -e MYSQL_PASSWORD=change_me_local \
->   -p 3306:3306 \
->   -d mysql:8.4 \
->   --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
-> ```
-> If you use this Docker command, skip Section 2 and go straight to Section 3.
+> **Only want to run & evaluate quickly?** Use **Option A (Zero-Setup Mode)** below — you only need **Java 21**. No MySQL, Redis, Docker, or `.env` setup is required.
+>
+> **Want to run against real MySQL 8?** Jump to **Option B (MySQL 8 Mode)**.
 
 ---
 
-## 2. Create the MySQL Database & User
+## Step 0: Check Java 21 (Required on All OSes)
 
-Connect to MySQL as an admin user (`mysql -u root -p`) and run:
+Open a terminal (**Terminal** on macOS/Linux, **PowerShell** on Windows) inside the project folder and run:
+
+```bash
+java -version
+```
+
+You should see **`version "21..."`** (or newer LTS supported by Spring Boot 3.5).
+
+If Java 21 is missing:
+- **macOS:** `brew install --cask temurin@21`
+- **Windows:** `winget install EclipseAdoptium.Temurin.21.JDK`
+- **Linux (Ubuntu/Debian):** `sudo apt update && sudo apt install -y openjdk-21-jdk`
+
+*(First run requires an internet connection once so Maven can download dependencies.)*
+
+---
+
+## Option A: Zero-Setup Quick Start (Recommended for Evaluators — No MySQL Needed)
+
+Runs a self-contained in-memory **H2 (`MODE=MySQL`)** database executing the exact same Flyway migrations (`V1`–`V10`), preloaded with **8 sample candidates**, **6 departments**, and **12 skills**.
+
+### macOS / Linux (`bash` / `zsh`)
+```bash
+chmod +x ./mvnw
+APP_ENV=TEST IMPORT_ENABLED=true ./mvnw spring-boot:run
+```
+
+### Windows (PowerShell)
+```powershell
+$env:APP_ENV="TEST"
+$env:IMPORT_ENABLED="true"
+.\mvnw.cmd spring-boot:run
+```
+
+### Windows (Command Prompt / `cmd.exe`)
+```cmd
+set APP_ENV=TEST
+set IMPORT_ENABLED=true
+mvnw.cmd spring-boot:run
+```
+
+### Verify & Sign In (Option A)
+Wait until you see **`Started CandidateManagementApplication`** in the console, then open:
+- **Web Portal UI:** http://localhost:8080/
+- **Swagger / OpenAPI UI:** http://localhost:8080/swagger-ui.html
+
+Use these **built-in `TEST` mode credentials** (no `.env` file needed):
+
+| Role | Username | Password | Access |
+|---|---|---|---|
+| **Admin** | `admin` | `test-admin-pw` | Full access (compensation, full address, archive/restore, CSV import/export, departments) |
+| **HR** | `hr` | `test-hr-pw` | Full access (compensation, full address, archive/restore, CSV import/export, departments) |
+| **Recruiter** | `recruiter` | `test-recruiter-pw` | Create/update candidates, department transfers, city/workMode (street/postal redacted, **no compensation**) |
+| **Interviewer** | `interviewer` | `test-interviewer-pw` | Read-only core profile, skills, and department history (**no whereabouts or compensation**) |
+
+> **Note on Redis (optional):** If Redis is not running locally, the web portal and all `/api/v1/**` endpoints **still work normally** (cache calls gracefully fall back to the database with a harmless warning log). Only `/actuator/health` may return `503 DOWN` because Spring Boot's default Redis health indicator checks `localhost:6379`.
+
+*(To stop the app at any time, press `Ctrl + C`.)*
+
+---
+
+## Option B: Full Local Setup with MySQL 8 (`DEV` Mode)
+
+### B1. Start MySQL 8
+
+#### Quickest way — Docker (Windows / macOS / Linux)
+```bash
+docker run --name candidate-mysql \
+  -e MYSQL_ROOT_PASSWORD=rootpass \
+  -e MYSQL_DATABASE=candidate_db \
+  -e MYSQL_USER=candidate_app \
+  -e MYSQL_PASSWORD=change_me_local \
+  -p 3306:3306 \
+  -d mysql:8.4 \
+  --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+```
+*(If using Docker, skip B2 and go straight to B3.)*
+
+#### Or use a local MySQL 8 installation
+- **macOS:** `brew install mysql && brew services start mysql`
+- **Linux (Ubuntu/Debian):** `sudo apt install -y mysql-server && sudo systemctl start mysql`
+- **Windows:** Install **MySQL Community Server 8.x** via the MySQL Installer and ensure the Windows service is running.
+
+### B2. Create Database & User (Local MySQL Only)
+Connect with `mysql -u root -p` and execute:
 
 ```sql
 CREATE DATABASE IF NOT EXISTS candidate_db
@@ -50,31 +111,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE,
 FLUSH PRIVILEGES;
 ```
 
-> **Note:** `CREATE`, `ALTER`, `DROP`, `INDEX`, and `REFERENCES` are needed so **Flyway** can create and migrate the schema (`V1`–`V10`) automatically on startup. For production, run Flyway with a separate migration user and give the runtime app user DML-only permissions.
+> `CREATE`, `ALTER`, `DROP`, `INDEX`, and `REFERENCES` are required for **Flyway** to run `V1`–`V10` automatically on startup. In production, run migrations with a separate migration user and grant the runtime app DML-only privileges.
 
----
+### B3. Configure Environment Variables
 
-## 3. Choose Environment (`DEV` / `TEST` / `PRODUCTION`)
+You can either **copy the template `.env` file** *(works identically on all OSes)*:
 
-Spring Boot automatically loads a local `.env` file via `spring.config.import: optional:file:.env[.properties]`. Copy the template that matches your target environment:
+- **macOS / Linux:** `cp .env.dev.example .env`
+- **Windows (PowerShell):** `Copy-Item .env.dev.example .env`
+- **Windows (`cmd.exe`):** `copy .env.dev.example .env`
 
-| `APP_ENV` value | Spring Profile | Database | Swagger UI | Log Level | Secrets Policy |
-|---|---|---|---|---|---|
-| **`DEV`** *(default)* | `dev` | Local MySQL 8 | Enabled | `DEBUG` (`FINE`) | Dev defaults allowed |
-| **`TEST`** | `test` | Embedded H2 (`MODE=MySQL`) | Enabled | `INFO` | Test defaults allowed |
-| **`PROD` / `PRODUCTION`** | `prod` | MySQL 8 (TLS required) | **Disabled** | `INFO` (`root: WARN`) | **Fail-fast** if missing, `<12` chars, or demo defaults |
+*(Spring Boot auto-loads `.env` via `spring.config.import: optional:file:.env[.properties]`. Update `DB_PASSWORD` in `.env` if you chose a different password.)*
 
-*(Profile groups accept `DEV`, `TEST`, `PROD`, `PRODUCTION`, `Production`, or lowercase equivalents.)*
-
-### Quick Setup via `.env`
-```bash
-# Pick one:
-cp .env.dev.example .env    # local MySQL development
-cp .env.test.example .env   # standalone H2 (no MySQL required)
-cp .env.prod.example .env   # production (replace ALL secrets with strong >= 12 char values!)
-```
-
-### Or Export Directly in Your Terminal
+**Or export manually:**
 
 #### macOS / Linux (`bash` / `zsh`)
 ```bash
@@ -86,44 +135,8 @@ export DB_USERNAME=candidate_app
 export DB_PASSWORD=change_me_local
 export DB_USE_SSL=false
 export SERVER_PORT=8080
-export REDIS_HOST=localhost
-export REDIS_PORT=6379
-export REDIS_PASSWORD=
-export REDIS_KEY_PREFIX=candidate-mgmt:
-# Optional: bulk CSV import worker & profile photo limits
 export IMPORT_ENABLED=true
-export PHOTO_MAX_BYTES=2097152
-# Optional Kafka async side-effect relay (events are always safely queued in outbox_events)
-export KAFKA_ENABLED=false
-export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 ```
-
-> **Optional Elasticsearch via Docker (single-node dev):**
-> ```bash
-> docker run --name candidate-es -d -p 9200:9200 \
->   -e "discovery.type=single-node" -e "xpack.security.enabled=false" \
->   docker.elastic.co/elasticsearch/elasticsearch:8.17.2
-> export ELASTICSEARCH_ENABLED=true
-> export ELASTICSEARCH_URIS=http://localhost:9200
-> ```
-
-### Stateless JWT Authentication
-Exchange configured credentials (`admin`, `hr`, `recruiter`, `interviewer`) **once** for a signed HS256 Bearer token:
-```bash
-TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/token \
-  -H "Content-Type: application/json" \
-  -d '{"username":"hr","password":"hr123"}' | jq -r '.accessToken')
-
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/candidates
-```
-*(In `PRODUCTION`, set a strong `JWT_SECRET` of at least 32 characters; startup fails fast if missing or set to a dev default.)*
-
-> **Optional Kafka via Docker (single-node KRaft, no ZooKeeper):**
-> ```bash
-> docker run --name candidate-kafka -d -p 9092:9092 apache/kafka:3.9.0
-> export KAFKA_ENABLED=true
-> export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-> ```
 
 #### Windows (PowerShell)
 ```powershell
@@ -135,240 +148,126 @@ $env:DB_USERNAME="candidate_app"
 $env:DB_PASSWORD="change_me_local"
 $env:DB_USE_SSL="false"
 $env:SERVER_PORT="8080"
+$env:IMPORT_ENABLED="true"
 ```
+
+#### Windows (`cmd.exe`)
+```cmd
+set APP_ENV=DEV
+set DB_HOST=localhost
+set DB_PORT=3306
+set DB_NAME=candidate_db
+set DB_USERNAME=candidate_app
+set DB_PASSWORD=change_me_local
+set DB_USE_SSL=false
+set SERVER_PORT=8080
+set IMPORT_ENABLED=true
+```
+
+### B4. Start the Application
+
+- **macOS / Linux:** `./mvnw spring-boot:run`
+- **Windows (PowerShell):** `.\mvnw.cmd spring-boot:run`
+- **Windows (`cmd.exe`):** `mvnw.cmd spring-boot:run`
+
+### Verify & Sign In (Option B — `DEV` Credentials)
+Open http://localhost:8080/ (Web Portal) or http://localhost:8080/swagger-ui.html (Swagger UI).
+
+| Role | Username | Default Password (`DEV`) | Env Var Override |
+|---|---|---|---|
+| **Admin** | `admin` | `admin123` | `APP_ADMIN_PASSWORD` |
+| **HR** | `hr` | `hr123` | `APP_HR_PASSWORD` |
+| **Recruiter** | `recruiter` | `recruiter123` | `APP_RECRUITER_PASSWORD` |
+| **Interviewer** | `interviewer` | `interviewer123` | `APP_INTERVIEWER_PASSWORD` |
+
+> **Remember:** `Option A (TEST)` uses `test-*-pw` passwords, while `Option B (DEV)` uses `*123` passwords (unless overridden via `.env` or environment variables).
 
 ---
 
-## 4. Run Automated Tests (No MySQL Required)
+## Optional Services (Not Required to Run)
 
-Automated tests run against an embedded H2 database configured in `MODE=MySQL` with the exact same Flyway migrations (`V1`–`V10`).
-
-### macOS / Linux
-```bash
-./mvnw -B test
-```
-
-### Windows
-```powershell
-.\mvnw.cmd -B test
-```
+| Service | Default | Behavior When Not Running | Optional Docker Command |
+|---|---|---|---|
+| **Redis** | `localhost:6379` | App works normally (falls back to DB); only `/actuator/health` reports `503` | `docker run --name candidate-redis -d -p 6379:6379 redis:7-alpine` |
+| **Apache Kafka** | `KAFKA_ENABLED=false` | Disabled; events safely stay in `outbox_events` | `docker run --name candidate-kafka -d -p 9092:9092 apache/kafka:3.9.0` |
+| **Elasticsearch** | `ELASTICSEARCH_ENABLED=false` | Disabled; search runs directly via SQL | `docker run --name candidate-es -d -p 9200:9200 -e "discovery.type=single-node" -e "xpack.security.enabled=false" docker.elastic.co/elasticsearch/elasticsearch:8.17.2` |
 
 ---
 
-## 5. Start the Application
+## Run Automated Tests (No MySQL Required)
 
-On first startup, Flyway automatically runs **`V1`–`V10`**, creating:
-- Core & segregated tables: `candidates`, `departments`, `candidate_whereabouts`, `candidate_compensation`, `candidate_department_history`, `skills`, `candidate_skills`
-- Operational tables: `idempotency_keys`, `outbox_events`, `shedlock`, `import_jobs`, `import_job_files`, `import_job_errors`, `candidate_photos`, `candidate_photo_thumbnails`
-- Seed data (`V2` + `V4`): 8 sample candidates (7 active + 1 archived), 6 departments, and 12 skills
+### Backend Unit & Integration Tests (`105` tests, H2 `MODE=MySQL` + Flyway `V1`–`V10`)
+- **macOS / Linux:** `./mvnw -B test`
+- **Windows (PowerShell):** `.\mvnw.cmd -B test`
+- **Windows (`cmd.exe`):** `mvnw.cmd -B test`
 
-Hibernate runs with `ddl-auto: validate`, so it verifies the Java entities match the schema without modifying tables.
-
-### Option A: Run with MySQL 8 (`DEV` — Default)
+### Live End-to-End API Smoke Suite (Server Running)
 ```bash
-./mvnw spring-boot:run
+# macOS / Linux (requires curl and jq):
+# For Option A (TEST), pass APP_*_PASSWORD=test-*-pw; for Option B (DEV), omit them.
+BASE_URL=http://localhost:8080 bash scripts/test-api.sh
 ```
-*(Windows PowerShell: `.\mvnw.cmd spring-boot:run`)*
 
-### Option B: Run Standalone Without MySQL (`TEST` / H2 Mode)
+### Automated Playwright UI Suite (Server Running)
 ```bash
-APP_ENV=TEST IMPORT_ENABLED=true ./mvnw spring-boot:run
+npm install --no-save playwright && npx playwright install chromium
+# For Option A (TEST): APP_ADMIN_PASSWORD=test-admin-pw node scripts/test-ui.mjs
+BASE_URL=http://localhost:8080 node scripts/test-ui.mjs
 ```
 
 ### Build & Run as a JAR (Optional)
 ```bash
+# macOS / Linux
 ./mvnw clean package -DskipTests
-java -jar target/candidate-management-1.0.0.jar
+APP_ENV=TEST IMPORT_ENABLED=true java -jar target/candidate-management-1.0.0.jar
 ```
 
 ---
 
-## 6. Verify It Is Running
+## Environment Profiles (`APP_ENV`)
 
-- **Web Portal UI:** http://localhost:8080/ *(SPA routes `/candidates/list` and `/candidates/{id}/details` supported)*
-- **Health check:** http://localhost:8080/actuator/health → `{"status":"UP"}` *(public)*
-- **Swagger / OpenAPI UI:** http://localhost:8080/swagger-ui.html *(public — fetch a token from `POST /api/v1/auth/token`, then click **Authorize** and paste the JWT Bearer token)*
-- **OpenAPI JSON spec:** http://localhost:8080/v3/api-docs *(public)*
-- **Application logs:** `logs/candidate-management.log` (all logs) and `logs/candidate-management-error.log` (`WARN`/`ERROR` only); override directory via `LOG_PATH` and slow-call threshold via `LOG_SLOW_THRESHOLD_MS` (default `500` ms). Log levels follow `DEBUG` (`FINE`) for entry/exit & DB traces, `INFO` for request outcomes, `WARN` for client errors (`400`/`403`/`404`/`409`) & slow calls, and `ERROR` (`SEVERE`) for unexpected server failures.
+| `APP_ENV` | Profile | Database | Swagger UI | Log Level | Secrets Policy |
+|---|---|---|---|---|---|
+| **`TEST`** | `test` | Embedded H2 (`MODE=MySQL`) | Enabled | `INFO` | Built-in `test-*-pw` defaults |
+| **`DEV`** *(default)* | `dev` | Local MySQL 8 | Enabled | `DEBUG` (`FINE`) | Dev `*123` defaults allowed |
+| **`PROD` / `PRODUCTION`** | `prod` | MySQL 8 (TLS required) | **Disabled** | `INFO` (`root: WARN`, JSON stdout) | **Fail-fast** if missing, `< 12` chars (`JWT_SECRET` `< 32`), or demo defaults |
 
-### Demo RBAC Accounts (Override via Env Vars!)
-
-| Username | Default Password (dev only) | Env Var | Role & Scope |
-|---|---|---|---|
-| `admin` | `admin123` | `APP_ADMIN_PASSWORD` | Full access including compensation, full address, archive/restore, departments |
-| `hr` | `hr123` | `APP_HR_PASSWORD` | Full access including compensation, full address, archive/restore, departments |
-| `recruiter` | `recruiter123` | `APP_RECRUITER_PASSWORD` | Create/update candidates, department transfers, city/workMode whereabouts (street/postal redacted, **no compensation**) |
-| `interviewer` | `interviewer123` | `APP_INTERVIEWER_PASSWORD` | Read-only core profile, skills, and department history (**no whereabouts or compensation**) |
+Templates are provided in [`.env.test.example`](./.env.test.example), [`.env.dev.example`](./.env.dev.example), and [`.env.prod.example`](./.env.prod.example). *(Never commit a real `.env` file.)*
 
 ---
 
-## 7. Quick `curl` Verification Commands (JWT Bearer Auth)
+## Quick API Test (JWT Bearer Auth)
 
-> First obtain tokens once (requires `jq`):
-> ```bash
-> HR_TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/token \
->   -H "Content-Type: application/json" \
->   -d '{"username":"hr","password":"hr123"}' | jq -r '.accessToken')
->
-> RECRUITER_TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/token \
->   -H "Content-Type: application/json" \
->   -d '{"username":"recruiter","password":"recruiter123"}' | jq -r '.accessToken')
-> ```
+In **Swagger UI** (http://localhost:8080/swagger-ui.html):
+1. Call **`POST /api/v1/auth/token`** with `{"username":"hr","password":"test-hr-pw"}` (Option A) or `"hr123"` (Option B).
+2. Copy the returned `accessToken`.
+3. Click **Authorize** at the top right, paste the token, and call any endpoint!
 
-### List active candidates (authenticated)
+Or via terminal (**macOS / Linux**, requires `jq`):
 ```bash
-curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates?page=0&size=10&sortBy=updatedAt&sortDir=desc"
-```
-
-### Unified JSON `filterBy` + cursor pagination (`GET` or `POST /search`)
-```bash
-# Filter by Department IN + sort + size; grab 'nextCursor' from the response:
-curl -G -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates" \
-  --data-urlencode 'filterBy=[{"filterBy":"Department","operation":"IN","value":["ENG","PLATFORM"]}]' \
-  --data-urlencode "sortBy=yearsExperience" --data-urlencode "sortDir=desc" --data-urlencode "size=2"
-
-# Pass nextCursor back with the SAME sortBy/sortDir to skip COUNT(*) and OFFSET:
-curl -G -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates" \
-  --data-urlencode 'filterBy=[{"filterBy":"Department","operation":"IN","value":["ENG","PLATFORM"]}]' \
-  --data-urlencode "sortBy=yearsExperience" --data-urlencode "sortDir=desc" --data-urlencode "size=2" \
-  --data-urlencode "cursor=<nextCursor>"
-```
-
-### Segregated RBAC checks (`403` for recruiter on salary, redacted address)
-```bash
-# Allowed (street/postal fields redacted for recruiter):
-curl -H "Authorization: Bearer $RECRUITER_TOKEN" "http://localhost:8080/api/v1/candidates/1/whereabouts"
-
-# Returns 403 Forbidden for recruiter:
-curl -i -H "Authorization: Bearer $RECRUITER_TOKEN" "http://localhost:8080/api/v1/candidates/1/compensation"
-curl -i -G -H "Authorization: Bearer $RECRUITER_TOKEN" "http://localhost:8080/api/v1/candidates" \
-  --data-urlencode 'filterBy=[{"filterBy":"expectedSalary","operation":">=","value":2000000}]'
-
-# Allowed for HR:
-curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates/1/compensation"
-curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates/1/department-history"
-```
-
-### Structured `filterBy` including previous department & compensation (`HR` / `ADMIN`)
-```bash
-curl -H "Authorization: Bearer $HR_TOKEN" -X POST http://localhost:8080/api/v1/candidates/search \
+# Swap "test-hr-pw" for "hr123" if running Option B (DEV/MySQL)
+HR_TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/token \
   -H "Content-Type: application/json" \
-  -d '{
-    "search": "java",
-    "filterBy": [
-      { "columnName": "previousDepartment", "operation": "=", "value": "PLATFORM" },
-      { "columnName": "expectedSalary", "operation": ">=", "value": 2500000 },
-      { "columnName": "city", "operation": "contains", "value": "beng" },
-      { "columnName": "workMode", "operation": "in", "value": ["HYBRID", "REMOTE"] }
-    ],
-    "sort": [{ "field": "yearsExperience", "direction": "DESC" }],
-    "page": 0,
-    "size": 10
-  }'
-```
+  -d '{"username":"hr","password":"test-hr-pw"}' | jq -r '.accessToken')
 
-### Transfer a candidate to a new department
-```bash
-curl -H "Authorization: Bearer $RECRUITER_TOKEN" -X POST http://localhost:8080/api/v1/candidates/1/department-transfers \
-  -H "Content-Type: application/json" \
-  -d '{
-    "departmentCode": "PLATFORM",
-    "roleTitle": "Staff Platform Engineer",
-    "effectiveDate": "2026-12-25",
-    "notes": "Cross-team internal transfer"
-  }'
-```
-
-### Create a candidate (`RECRUITER` / `HR` / `ADMIN`)
-```bash
-curl -H "Authorization: Bearer $HR_TOKEN" -X POST http://localhost:8080/api/v1/candidates \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: create-dev-sharma-001" \
-  -d '{
-    "firstName": "Dev",
-    "lastName": "Sharma",
-    "email": "dev.sharma@example.com",
-    "phone": "+91-9811122233",
-    "currentTitle": "Java Engineer",
-    "currentCompany": "CloudCore",
-    "yearsExperience": 5.0,
-    "status": "SCREENING",
-    "currentDepartmentCode": "ENG",
-    "resumeUrl": "https://example.com/resumes/dev-sharma.pdf",
-    "notes": "Strong Spring Boot and MySQL background.",
-    "skills": ["Java", "Spring Boot", "MySQL"]
-  }'
-```
-
-### Update whereabouts & compensation (separate restricted endpoints)
-```bash
-curl -H "Authorization: Bearer $HR_TOKEN" -X PUT http://localhost:8080/api/v1/candidates/9/whereabouts \
-  -H "Content-Type: application/json" \
-  -d '{"addressLine":"42 MG Road","city":"Bengaluru","state":"Karnataka","country":"India","postalCode":"560001","workMode":"HYBRID","preferredLocation":"Bengaluru"}'
-
-curl -H "Authorization: Bearer $HR_TOKEN" -X PUT http://localhost:8080/api/v1/candidates/9/compensation \
-  -H "Content-Type: application/json" \
-  -d '{"currentSalary":2000000.00,"expectedSalary":2500000.00,"currency":"INR","noticePeriodDays":60}'
-```
-
-### Upload profile photo & fetch thumbnail
-```bash
-curl -H "Authorization: Bearer $HR_TOKEN" -X PUT http://localhost:8080/api/v1/candidates/1/photo \
-  -F "file=@/path/to/photo.png;type=image/png"
-curl -H "Authorization: Bearer $HR_TOKEN" http://localhost:8080/api/v1/candidates/1/photo/thumbnail --output thumb.jpg
-```
-
-### Export CSV & Bulk Import CSV (`HR` / `ADMIN` only)
-```bash
-curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates/export" -o candidates.csv
-curl -H "Authorization: Bearer $HR_TOKEN" -X POST http://localhost:8080/api/v1/candidates/imports \
-  -F "file=@docs/sample-candidates-100.csv;type=text/csv"
-```
-
-### Soft-delete (archive) and restore (`HR` / `ADMIN` only)
-```bash
-curl -H "Authorization: Bearer $HR_TOKEN" -X DELETE http://localhost:8080/api/v1/candidates/9
-curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates/9?includeArchived=true"
-curl -H "Authorization: Bearer $HR_TOKEN" -X POST http://localhost:8080/api/v1/candidates/9/restore
+curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates?page=0&size=10"
 ```
 
 ---
 
-## 8. Automated API/UI Testing, Pre-Commit Hook & CI/CD
+## Troubleshooting (Windows / macOS / Linux)
 
-### Enable the Smart Pre-Commit Hook (Once per Clone)
-Runs targeted Maven unit/integration tests for whichever API/module you staged (plus JS/CSS checks for static UI changes), blocking commits on any failure:
-```bash
-git config core.hooksPath .githooks
-```
-
-### Live API Smoke Suite (Zero Extra Dependencies)
-Tests every endpoint against a running server (auth/RBAC, CRUD, idempotency replay, validation, search/filter, whereabouts, compensation, department transfers, CSV export, async CSV bulk import, archive/restore):
-```bash
-BASE_URL=http://localhost:8080 bash scripts/test-api.sh
-```
-
-### Automated UI Suite (Playwright)
-```bash
-npm install --no-save playwright && npx playwright install chromium
-BASE_URL=http://localhost:8080 node scripts/test-ui.mjs
-```
-
-### CI Pipeline
-[ci.yml](.github/workflows/ci.yml) runs on every push and pull request to `main`/`master`:
-1. **`backend-and-static`:** JS syntax check, CSS utility class coverage check, and `./mvnw -B test`.
-2. **`e2e-api-and-ui`:** Boots the app in `APP_ENV=TEST IMPORT_ENABLED=true`, runs `scripts/test-api.sh`, and runs `scripts/test-ui.mjs` in headless Chromium.
-
----
-
-## 9. Troubleshooting
-
-| Symptom | Fix |
+| Problem | Fix |
 |---|---|
-| `Communications link failure` | Ensure MySQL is running (`brew services start mysql`, `sudo systemctl start mysql`, or Docker) and check `DB_HOST` / `DB_PORT`. |
-| `Access denied for user 'candidate_app'` | Confirm `DB_USERNAME` / `DB_PASSWORD` match the user created in Section 2. If connecting from Docker/remote host, create `'candidate_app'@'%'`. |
-| `Public Key Retrieval is not allowed` | Already handled by `allowPublicKeyRetrieval=true` in `application.yml` for local MySQL 8 SSL-off connections. Set `DB_USE_SSL=true` in production. |
-| `Port 8080 already in use` | Export `SERVER_PORT=8081` before running. |
-| `Unsupported class file major version` or wrong Java | Point `JAVA_HOME` to JDK 21 (e.g., `export JAVA_HOME=$(/usr/libexec/java_home -v 21)` on macOS). |
-| `Permission denied: ./mvnw` | Run `chmod +x mvnw` once. |
-| Flyway `Validate failed` after editing an old SQL migration | Do **not** edit already-applied migrations; add a new `V11__...sql`. For a disposable local DB, drop and recreate `candidate_db`. |
+| **`Port 8080 already in use`** | Set `SERVER_PORT=8081` (PowerShell: `$env:SERVER_PORT="8081"`; bash: `export SERVER_PORT=8081`) and open `http://localhost:8081/`. |
+| **Login fails with `401 Unauthorized`** | Match the password to your active mode: `test-admin-pw` / `test-hr-pw` for **Option A (`TEST`)**, `admin123` / `hr123` for **Option B (`DEV`)**, or check your `.env` file. |
+| **Wrong Java version / `Unsupported class file major version`** | Install **JDK 21** and set `JAVA_HOME`: macOS `export JAVA_HOME=$(/usr/libexec/java_home -v 21)`, PowerShell `$env:JAVA_HOME="C:\Program Files\Eclipse Adoptium\jdk-21..."`. |
+| **`Permission denied: ./mvnw` (macOS/Linux)** | Run `chmod +x ./mvnw` once. |
+| **`curl` fails weirdly in Windows PowerShell** | PowerShell aliases `curl` to `Invoke-WebRequest`. Use **`curl.exe`** instead of `curl`, or use **Swagger UI** / the **Web Portal UI** in your browser. |
+| **`.env` file leftover from a previous run** | If you switched between Option A and Option B, delete or update `.env` — Spring Boot loads `.env` automatically and it overrides shell defaults unless explicitly overridden. |
+| **`Communications link failure` (MySQL mode)** | Verify MySQL is running (`docker ps`, `brew services list`, or Windows Services) and `DB_HOST` / `DB_PORT` are correct — or switch to **Option A (`TEST`)**. |
+| **`Access denied for user 'candidate_app'`** | Confirm `DB_USERNAME` and `DB_PASSWORD` match the user created in **B2**. If connecting from Docker/remote host, create `'candidate_app'@'%'`. |
+| **`/actuator/health` returns `503` without Redis** | Expected when Redis isn't running locally; the Web Portal and `/api/v1/**` API still work normally. Start Redis with Docker (see Optional Services) if you want `UP`. |
+| **CSV bulk import stays in `PENDING`** | Ensure `IMPORT_ENABLED=true` is set (required in `TEST` mode; enabled by default in `DEV`/`PROD`). |
+| **Flyway `Validate failed` after modifying a migration** | Never edit already-applied migrations; add a new `V11__...sql`. For a disposable local DB, drop and recreate `candidate_db`. |
+| **Application logs location** | Check `logs/candidate-management.log` and `logs/candidate-management-error.log` (override with `LOG_PATH`). |
