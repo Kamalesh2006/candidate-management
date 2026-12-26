@@ -1416,14 +1416,20 @@
   }
 
   /* ---------------- CREATE / EDIT DRAWER ---------------- */
+  function setPhotoError(id, message) {
+    var errEl = el(id);
+    if (!errEl) return;
+    errEl.textContent = message || '';
+    errEl.hidden = !message;
+  }
+
   function openCandidateDrawer(candidate) {
     clearFormErrors(el('candidate-form'), el('candidate-form-error'));
     clearFormPhotoPreviewUrl();
     state.formPhotoFile = null;
     state.formPhotoRemoved = false;
     state.formHadExistingPhoto = Boolean(candidate && candidate.hasPhoto);
-    el('form-photo-error').textContent = '';
-    el('form-photo-error').hidden = true;
+    setPhotoError('form-photo-error', '');
     el('candidate-form').reset();
     if (candidate) {
       el('drawer-title').textContent = 'Edit ' + candidate.firstName + ' ' + candidate.lastName;
@@ -1466,8 +1472,7 @@
     var form = el('candidate-form');
     var errBox = el('candidate-form-error');
     clearFormErrors(form, errBox);
-    el('form-photo-error').textContent = '';
-    el('form-photo-error').hidden = true;
+    setPhotoError('form-photo-error', '');
 
     var id = el('form-id').value;
     var expRaw = el('form-experience').value;
@@ -1519,8 +1524,7 @@
           el('form-version').value = saved.version != null ? saved.version : '';
           el('drawer-title').textContent = 'Edit ' + saved.firstName + ' ' + saved.lastName;
           state.formHadExistingPhoto = Boolean(saved.hasPhoto);
-          el('form-photo-error').textContent = photoErr.message || 'Failed to upload profile photo.';
-          el('form-photo-error').hidden = false;
+          setPhotoError('form-photo-error', photoErr.message || 'Failed to upload profile photo.');
           if (!el('view-details').hidden && state.selectedCandidate && String(state.selectedCandidate.id) === String(saved.id)) {
             await openCandidateDetails(saved.id, saved.archived);
           } else {
