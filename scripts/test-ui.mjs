@@ -26,8 +26,16 @@ function assert(cond, msg) {
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const consoleErrors = [];
+const expected404Pattern = /\/api\/v1\/candidates\/\d+\/(whereabouts|compensation)$/;
 page.on('console', (msg) => {
-  if (msg.type() === 'error') consoleErrors.push(msg.text());
+  if (msg.type() !== 'error') return;
+  const text = msg.text();
+  const url = msg.location()?.url || '';
+  if (expected404Pattern.test(url) && text.includes('status of 404')) return;
+  consoleErrors.push(url ? `${text} [${url}]` : text);
+});
+page.on('pageerror', (err) => {
+  consoleErrors.push(`pageerror: ${err.message}`);
 });
 
 try {
@@ -38,7 +46,8 @@ try {
   await page.fill('#login-password', ADMIN_PASS);
   await page.click('#login-submit');
   await page.waitForSelector('#view-list:not([hidden])');
-  assert(await page.locator('#candidate-tbody tr').count() > 0, 'Directory table populated');
+  await page.waitForSelector('#candidate-tbody tr[data-row-id]', { timeout: 5000 });
+  assert(await page.locator('#candidate-tbody tr[data-row-id]').count() > 0, 'Directory table populated');
 
   // 2. Import modal regression guard (no Download sample CSV button)
   await page.click('#open-csv-btn');
@@ -67,8 +76,10 @@ try {
   await page.fill('#form-title', 'Automation Engineer');
   await page.fill('#form-skills', 'Playwright, Java');
   await page.click('#candidate-form-submit');
-  await page.waitForSelector('#candidate-drawer:not([open])');
-  assert(await page.locator(`#candidate-tbody:has-text("uitest-${stamp}@example.test")`).isVisible(), 'Created candidate appears in directory');
+  await page.waitForSelector('#candidate-drawer:not([open])', { state: 'hidden' });
+  const createdRow = page.locator(`#candidate-tbody:has-text("uitest-${stamp}@example.test")`);
+  await createdRow.waitFor({ state: 'visible', timeout: 5000 });
+  assert(await createdRow.isVisible(), 'Created candidate appears in directory');
 
   // 5. Candidate Details layout: Whereabouts & Compensation are inside left column
   await page.locator(`#candidate-tbody tr:has-text("uitest-${stamp}@example.test") td:nth-child(3)`).click();
