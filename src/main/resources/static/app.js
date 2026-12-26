@@ -1614,19 +1614,13 @@
   }
 
   async function bulkDeleteCandidates(ids) {
-    var results = await Promise.allSettled(ids.map(function (id) {
-      return apiFetch('/api/v1/candidates/' + id, { method: 'DELETE' });
-    }));
-    var ok = 0;
-    var failed = 0;
-    results.forEach(function (r, idx) {
-      if (r.status === 'fulfilled') {
-        ok++;
-        state.selectedIds.delete(ids[idx]);
-      } else {
-        failed++;
-      }
+    var result = await apiFetch('/api/v1/candidates/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ids })
     });
+    result.succeeded.forEach(function (id) { state.selectedIds.delete(id); });
+    var ok = result.succeeded.length;
+    var failed = result.skipped.length;
     if (failed === 0) {
       showToast(ok + (ok === 1 ? ' candidate deleted.' : ' candidates deleted.'), 'success');
     } else {
@@ -1636,19 +1630,13 @@
   }
 
   async function bulkRestoreCandidates(ids) {
-    var results = await Promise.allSettled(ids.map(function (id) {
-      return apiFetch('/api/v1/candidates/' + id + '/restore', { method: 'POST' });
-    }));
-    var ok = 0;
-    var failed = 0;
-    results.forEach(function (r, idx) {
-      if (r.status === 'fulfilled') {
-        ok++;
-        state.selectedIds.delete(ids[idx]);
-      } else {
-        failed++;
-      }
+    var result = await apiFetch('/api/v1/candidates/bulk-restore', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ids })
     });
+    result.succeeded.forEach(function (id) { state.selectedIds.delete(id); });
+    var ok = result.succeeded.length;
+    var failed = result.skipped.length;
     if (failed === 0) {
       showToast(ok + (ok === 1 ? ' candidate restored.' : ' candidates restored.'), 'success');
     } else {

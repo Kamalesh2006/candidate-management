@@ -6,6 +6,7 @@ import com.example.candidates.domain.department.CandidateDepartmentHistory;
 import com.example.candidates.domain.candidate.CandidateStatus;
 import com.example.candidates.domain.department.Department;
 import com.example.candidates.domain.skill.Skill;
+import com.example.candidates.dto.candidate.CandidateBulkActionResponse;
 import com.example.candidates.dto.candidate.CandidateRequest;
 import com.example.candidates.dto.candidate.CandidateResponse;
 import com.example.candidates.dto.filter.CandidateSearchCriteria;
@@ -505,6 +506,49 @@ public class CandidateService {
         Candidate saved = candidateRepository.saveAndFlush(candidate);
         outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_RESTORED, saved.getId());
         return CandidateResponse.from(saved);
+    }
+
+    @Transactional
+    @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
+    public CandidateBulkActionResponse bulkArchive(List<Long> ids) {
+        return applyBulkArchiveState(ids, true);
+    }
+
+    @Transactional
+    @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
+    public CandidateBulkActionResponse bulkRestore(List<Long> ids) {
+        return applyBulkArchiveState(ids, false);
+    }
+
+    // One SELECT ... IN for all ids instead of N per-id requests; missing or already-in-state ids are skipped.
+    private CandidateBulkActionResponse applyBulkArchiveState(List<Long> ids, boolean archive) {
+        Set<Long> requested = new LinkedHashSet<>(ids);
+        Map<Long, Candidate> found = new LinkedHashMap<>();
+        candidateRepository.findAllById(requested).forEach(c -> found.put(c.getId(), c));
+
+        List<Long> succeeded = new ArrayList<>();
+        List<Long> skipped = new ArrayList<>();
+        Cache candidatesCache = cacheManager.getCache(RedisCacheConfig.CANDIDATES_CACHE);
+        for (Long id : requested) {
+            Candidate candidate = found.get(id);
+            if (candidate == null || candidate.isArchived() == archive) {
+                skipped.add(id);
+                continue;
+            }
+            if (archive) {
+                candidate.archive();
+            } else {
+                candidate.restore();
+            }
+            outboxService.enqueueCandidateEvent(
+                    archive ? CandidateEventType.CANDIDATE_ARCHIVED : CandidateEventType.CANDIDATE_RESTORED, id);
+            if (candidatesCache != null) {
+                candidatesCache.evict(id);
+            }
+            succeeded.add(id);
+        }
+        candidateRepository.flush();
+        return new CandidateBulkActionResponse(succeeded, skipped);
     }
 
     @Transactional(readOnly = true)

@@ -1,6 +1,8 @@
 package com.example.candidates.controller.candidate;
 
 import com.example.candidates.domain.candidate.CandidateStatus;
+import com.example.candidates.dto.candidate.CandidateBulkActionRequest;
+import com.example.candidates.dto.candidate.CandidateBulkActionResponse;
 import com.example.candidates.dto.candidate.CandidateRequest;
 import com.example.candidates.dto.candidate.CandidateResponse;
 import com.example.candidates.dto.filter.CandidateSearchCriteria;
@@ -207,6 +209,20 @@ public class CandidateController {
     @Operation(summary = "Restore an archived candidate (HR / ADMIN only)")
     public CandidateResponse restore(@PathVariable Long id) {
         return candidateService.restore(id);
+    }
+
+    @PostMapping("/candidates/bulk-delete")
+    @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
+    @Operation(summary = "Soft-delete (archive) up to 100 candidates in one request (HR / ADMIN only)")
+    public CandidateBulkActionResponse bulkArchive(@Valid @RequestBody CandidateBulkActionRequest request) {
+        return candidateService.bulkArchive(request.ids());
+    }
+
+    @PostMapping("/candidates/bulk-restore")
+    @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
+    @Operation(summary = "Restore up to 100 archived candidates in one request (HR / ADMIN only)")
+    public CandidateBulkActionResponse bulkRestore(@Valid @RequestBody CandidateBulkActionRequest request) {
+        return candidateService.bulkRestore(request.ids());
     }
 
     @GetMapping("/candidates/export")

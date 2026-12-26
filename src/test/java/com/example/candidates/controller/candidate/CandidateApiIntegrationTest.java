@@ -429,6 +429,80 @@ class CandidateApiIntegrationTest {
     }
 
     @Test
+    @WithMockUser(username = "hr", roles = "HR")
+    void bulkDeleteAndRestoreProcessValidIdsAndReportSkippedOnes() throws Exception {
+        mockMvc.perform(post("/api/v1/candidates/bulk-delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": [1, 2, 2, 999999]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.succeeded", hasSize(2)))
+                .andExpect(jsonPath("$.succeeded", hasItem(1)))
+                .andExpect(jsonPath("$.succeeded", hasItem(2)))
+                .andExpect(jsonPath("$.skipped", hasSize(1)))
+                .andExpect(jsonPath("$.skipped[0]").value(999999));
+
+        mockMvc.perform(get("/api/v1/candidates/{id}", 1))
+                .andExpect(status().isNotFound());
+
+        // Already-archived ids are skipped, not re-archived
+        mockMvc.perform(post("/api/v1/candidates/bulk-delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": [1]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.succeeded", hasSize(0)))
+                .andExpect(jsonPath("$.skipped[0]").value(1));
+
+        mockMvc.perform(post("/api/v1/candidates/bulk-restore")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": [1, 2, 3]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.succeeded", hasSize(2)))
+                .andExpect(jsonPath("$.skipped[0]").value(3));
+
+        mockMvc.perform(get("/api/v1/candidates/{id}", 1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.archived").value(false));
+    }
+
+    @Test
+    @WithMockUser(username = "hr", roles = "HR")
+    void bulkDeleteRejectsEmptyNullAndOversizedIdLists() throws Exception {
+        mockMvc.perform(post("/api/v1/candidates/bulk-delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": []}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/candidates/bulk-delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": [1, null]}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/candidates/bulk-delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": [0]}"))
+                .andExpect(status().isBadRequest());
+
+        String oversized = java.util.stream.LongStream.rangeClosed(1, 101)
+                .mapToObj(Long::toString)
+                .collect(java.util.stream.Collectors.joining(",", "{\"ids\": [", "]}"));
+        mockMvc.perform(post("/api/v1/candidates/bulk-delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(oversized))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @WithMockUser(username = "recruiter", roles = "RECRUITER")
+    void recruiterIsForbiddenFromBulkDeleteAndRestore() throws Exception {
+        mockMvc.perform(post("/api/v1/candidates/bulk-delete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": [1]}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/candidates/bulk-restore")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\": [1]}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void openApiDocsArePubliclyAccessible() throws Exception {
         MvcResult result = mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
