@@ -475,7 +475,12 @@
       }
     });
     form.querySelectorAll('.app-field-error').forEach(function (node) {
-      if (node.parentNode) node.parentNode.removeChild(node);
+      if (node.getAttribute('data-dynamic-error') === 'true') {
+        if (node.parentNode) node.parentNode.removeChild(node);
+      } else {
+        node.textContent = '';
+        node.hidden = true;
+      }
     });
   }
 
@@ -585,6 +590,7 @@
       var p = document.createElement('p');
       p.id = errId;
       p.className = 'app-field-error';
+      p.setAttribute('data-dynamic-error', 'true');
       p.setAttribute('role', 'alert');
       p.textContent = message;
       anchor.insertAdjacentElement('afterend', p);
@@ -2051,8 +2057,7 @@
     el('form-last-name').addEventListener('input', updateFormPhotoPreview);
     el('form-photo-input').addEventListener('change', function (e) {
       var file = e.target.files[0];
-      el('form-photo-error').textContent = '';
-      el('form-photo-error').hidden = true;
+      setPhotoError('form-photo-error', '');
       if (!file) return;
       clearFormPhotoPreviewUrl();
       state.formPhotoFile = file;
@@ -2061,8 +2066,7 @@
       updateFormPhotoPreview();
     });
     el('form-photo-remove-btn').addEventListener('click', function () {
-      el('form-photo-error').textContent = '';
-      el('form-photo-error').hidden = true;
+      setPhotoError('form-photo-error', '');
       clearFormPhotoPreviewUrl();
       el('form-photo-input').value = '';
       state.formPhotoFile = null;
