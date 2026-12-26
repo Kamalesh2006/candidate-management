@@ -1,0 +1,40 @@
+# Render Blueprint for Candidate Management Application
+# Deploy via: Render Dashboard -> New -> Blueprint -> connect this GitHub repo.
+#
+# Defaults to APP_ENV=TEST (self-contained H2 MODE=MySQL with Flyway V1–V10 + sample data)
+# so it runs on Render's free tier without a separate MySQL or Redis instance.
+# NOTE: Free-tier services sleep after inactivity and in-memory H2 data resets on restart.
+# For persistent storage, attach a managed MySQL 8 DB and switch APP_ENV to PROD.
+
+services:
+  - type: web
+    name: candidate-management
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /actuator/health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: TEST
+      - key: IMPORT_ENABLED
+        value: "true"
+      - key: REDIS_HEALTH_ENABLED
+        value: "false"
+      - key: KAFKA_ENABLED
+        value: "false"
+      - key: ELASTICSEARCH_ENABLED
+        value: "false"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JAVA_OPTS
+        value: "-Xmx300m -Xms128m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -Djava.awt.headless=true"
+      - key: APP_ADMIN_PASSWORD
+        sync: false
+      - key: APP_HR_PASSWORD
+        sync: false
+      - key: APP_RECRUITER_PASSWORD
+        sync: false
+      - key: APP_INTERVIEWER_PASSWORD
+        sync: false

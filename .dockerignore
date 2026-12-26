@@ -1,0 +1,14 @@
+.git
+.github
+.githooks
+.agents
+.vscode
+.env
+.env.*
+target
+logs
+node_modules
+*.md
+docs/mysql-fulltext-upgrade.sql
+scripts
+.DS_Store

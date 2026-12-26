@@ -101,6 +101,8 @@ management:
   health:
     elasticsearch:
       enabled: ${app.elasticsearch.enabled:false}
+    redis:
+      enabled: ${REDIS_HEALTH_ENABLED:true}
 
 logging:
   aop:

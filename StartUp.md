@@ -255,6 +255,19 @@ curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidat
 
 ---
 
+## Optional: Deploy to Render (Free Demo Hosting)
+
+The repository includes [`Dockerfile`](./Dockerfile), [`.dockerignore`](./.dockerignore), and [`render.yaml`](./render.yaml) tuned for Render's 512 MB RAM free tier (`APP_ENV=TEST`, `IMPORT_ENABLED=true`, `REDIS_HEALTH_ENABLED=false`, `-Xmx300m`).
+
+1. Push the repository to GitHub.
+2. In Render Dashboard, click **New → Blueprint** and select this repository.
+3. Enter your chosen passwords when prompted for `APP_ADMIN_PASSWORD`, `APP_HR_PASSWORD`, `APP_RECRUITER_PASSWORD`, and `APP_INTERVIEWER_PASSWORD` (`JWT_SECRET` is auto-generated).
+4. Wait for the health check (`/actuator/health`) to turn green and share the generated `https://...onrender.com` URL.
+
+> Free-tier services sleep after ~15 minutes of inactivity (~30–60s cold start) and in-memory H2 data resets on restart/sleep. For persistent storage, attach a managed MySQL 8 database and switch `APP_ENV=PROD` with TLS (`DB_USE_SSL=true`).
+
+---
+
 ## Troubleshooting (Windows / macOS / Linux)
 
 | Problem | Fix |
@@ -267,7 +280,7 @@ curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidat
 | **`.env` file leftover from a previous run** | If you switched between Option A and Option B, delete or update `.env` — Spring Boot loads `.env` automatically and it overrides shell defaults unless explicitly overridden. |
 | **`Communications link failure` (MySQL mode)** | Verify MySQL is running (`docker ps`, `brew services list`, or Windows Services) and `DB_HOST` / `DB_PORT` are correct — or switch to **Option A (`TEST`)**. |
 | **`Access denied for user 'candidate_app'`** | Confirm `DB_USERNAME` and `DB_PASSWORD` match the user created in **B2**. If connecting from Docker/remote host, create `'candidate_app'@'%'`. |
-| **`/actuator/health` returns `503` without Redis** | Expected when Redis isn't running locally; the Web Portal and `/api/v1/**` API still work normally. Start Redis with Docker (see Optional Services) if you want `UP`. |
+| **`/actuator/health` returns `503` without Redis** | Expected when Redis isn't running locally unless you set `REDIS_HEALTH_ENABLED=false`. The Web Portal and `/api/v1/**` API still work normally. Start Redis with Docker (see Optional Services) if you want `UP`. |
 | **CSV bulk import stays in `PENDING`** | Ensure `IMPORT_ENABLED=true` is set (required in `TEST` mode; enabled by default in `DEV`/`PROD`). |
 | **Flyway `Validate failed` after modifying a migration** | Never edit already-applied migrations; add a new `V11__...sql`. For a disposable local DB, drop and recreate `candidate_db`. |
 | **Application logs location** | Check `logs/candidate-management.log` and `logs/candidate-management-error.log` (override with `LOG_PATH`). |
