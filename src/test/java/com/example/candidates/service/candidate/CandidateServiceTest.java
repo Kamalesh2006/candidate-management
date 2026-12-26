@@ -127,7 +127,7 @@ class CandidateServiceTest {
         assertThat(response.currentDepartment().code()).isEqualTo("ENG");
         assertThat(response.skills()).containsExactly("Java", "Spring Boot");
         verify(departmentHistoryRepository).save(any());
-        verify(outboxService).enqueueCandidateEvent(CandidateEventType.CANDIDATE_CREATED, null, true);
+        verify(outboxService).enqueueCandidateEvent(CandidateEventType.CANDIDATE_CREATED, null);
     }
 
     @Test

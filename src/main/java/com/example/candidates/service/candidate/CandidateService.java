@@ -141,11 +141,7 @@ public class CandidateService {
                     saved, department, saved.getCurrentTitle(), LocalDate.now(), "Initial assignment"
             ));
         }
-        outboxService.enqueueCandidateEvent(
-                CandidateEventType.CANDIDATE_CREATED,
-                saved.getId(),
-                saved.getResumeUrl() != null && !saved.getResumeUrl().isBlank()
-        );
+        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_CREATED, saved.getId());
         return CandidateResponse.from(saved);
     }
 
@@ -462,11 +458,7 @@ public class CandidateService {
 
         candidate.replaceSkills(resolveSkills(request.skills()));
         Candidate saved = candidateRepository.saveAndFlush(candidate);
-        outboxService.enqueueCandidateEvent(
-                CandidateEventType.CANDIDATE_UPDATED,
-                saved.getId(),
-                saved.getResumeUrl() != null && !saved.getResumeUrl().isBlank()
-        );
+        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_UPDATED, saved.getId());
         return CandidateResponse.from(saved);
     }
 
@@ -481,7 +473,7 @@ public class CandidateService {
 
         candidate.changeStatus(status);
         Candidate saved = candidateRepository.saveAndFlush(candidate);
-        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_STATUS_CHANGED, saved.getId(), false);
+        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_STATUS_CHANGED, saved.getId());
         return CandidateResponse.from(saved);
     }
 
@@ -494,7 +486,7 @@ public class CandidateService {
                 .orElseThrow(() -> new ResourceNotFoundException("Active candidate not found with id: " + id));
         candidate.archive();
         candidateRepository.save(candidate);
-        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_ARCHIVED, candidate.getId(), false);
+        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_ARCHIVED, candidate.getId());
     }
 
     @Transactional
@@ -508,11 +500,7 @@ public class CandidateService {
         }
         candidate.restore();
         Candidate saved = candidateRepository.saveAndFlush(candidate);
-        outboxService.enqueueCandidateEvent(
-                CandidateEventType.CANDIDATE_RESTORED,
-                saved.getId(),
-                saved.getResumeUrl() != null && !saved.getResumeUrl().isBlank()
-        );
+        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_RESTORED, saved.getId());
         return CandidateResponse.from(saved);
     }
 

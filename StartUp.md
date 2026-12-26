@@ -13,6 +13,7 @@ No global Maven installation is required — the project bundles the Maven Wrapp
 | **MySQL Server** | **8.0+** | `mysql --version` |
 | **Redis Server** | **6.0+** *(optional locally — app falls back to MySQL if unreachable)* | `redis-cli ping` |
 | **Apache Kafka** | **3.6+ (KRaft)** *(optional — set `KAFKA_ENABLED=true` to relay outbox events)* | `docker ps` |
+| **Elasticsearch** | **8.x** *(optional — set `ELASTICSEARCH_ENABLED=true` to sync search index)* | `curl http://localhost:9200` |
 | **Internet** *(first run only)* | Downloads Maven & dependencies once | — |
 
 > **Optional Docker alternative:** If you have Docker instead of a local MySQL install, you can start MySQL 8 with:
@@ -93,6 +94,15 @@ export REDIS_KEY_PREFIX=candidate-mgmt:
 export KAFKA_ENABLED=false
 export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 ```
+
+> **Optional Elasticsearch via Docker (single-node dev):**
+> ```bash
+> docker run --name candidate-es -d -p 9200:9200 \
+>   -e "discovery.type=single-node" -e "xpack.security.enabled=false" \
+>   docker.elastic.co/elasticsearch/elasticsearch:8.17.2
+> export ELASTICSEARCH_ENABLED=true
+> export ELASTICSEARCH_URIS=http://localhost:9200
+> ```
 
 > **Optional Kafka via Docker (single-node KRaft, no ZooKeeper):**
 > ```bash

@@ -1,7 +1,9 @@
 package com.example.candidates.service.messaging;
 
 import com.example.candidates.config.kafka.KafkaTopicConfig;
+import com.example.candidates.dto.event.CandidateEventType;
 import com.example.candidates.dto.event.CandidateLifecycleEvent;
+import com.example.candidates.service.search.CandidateSearchIndexService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -9,14 +11,21 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Independent Kafka consumer group for asynchronous search indexing (e.g., Elasticsearch /
- * OpenSearch upsert on create/update/restore, delete on archive).
+ * Real Kafka consumer group that keeps the Elasticsearch candidate index synced
+ * asynchronously via {@link CandidateSearchIndexService}. Active only when both
+ * {@code app.kafka.enabled=true} and {@code app.elasticsearch.enabled=true}.
  */
 @Component
-@ConditionalOnProperty(name = "app.kafka.enabled", havingValue = "true")
+@ConditionalOnProperty(prefix = "app", name = {"kafka.enabled", "elasticsearch.enabled"}, havingValue = "true")
 public class CandidateSearchIndexingConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(CandidateSearchIndexingConsumer.class);
+
+    private final CandidateSearchIndexService searchIndexService;
+
+    public CandidateSearchIndexingConsumer(CandidateSearchIndexService searchIndexService) {
+        this.searchIndexService = searchIndexService;
+    }
 
     @KafkaListener(
             topics = "${app.kafka.topics.candidate-events:" + KafkaTopicConfig.DEFAULT_CANDIDATE_EVENTS_TOPIC + "}",
@@ -24,8 +33,12 @@ public class CandidateSearchIndexingConsumer {
             containerFactory = "candidateEventListenerFactory"
     )
     public void onCandidateEvent(CandidateLifecycleEvent event) {
-        // Extension point: build RBAC-safe search projection and upsert/remove document in Elasticsearch.
-        log.info("KAFKA_SEARCH_INDEX_SYNC eventId={} type={} candidateId={} requestId={}",
+        if (event.eventType() == CandidateEventType.CANDIDATE_ARCHIVED) {
+            searchIndexService.removeCandidate(event.candidateId());
+        } else {
+            searchIndexService.indexCandidate(event.candidateId());
+        }
+        log.info("KAFKA_SEARCH_INDEX_SYNCED eventId={} type={} candidateId={} requestId={}",
                 event.eventId(), event.eventType(), event.candidateId(), event.requestId());
     }
 }

@@ -36,7 +36,7 @@ public class OutboxService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public OutboxEvent enqueueCandidateEvent(CandidateEventType eventType, Long candidateId, boolean hasResume) {
+    public OutboxEvent enqueueCandidateEvent(CandidateEventType eventType, Long candidateId) {
         String eventId = UUID.randomUUID().toString();
         Instant now = Instant.now();
         String requestId = MDC.get("requestId");
@@ -45,7 +45,6 @@ public class OutboxService {
                 eventId,
                 eventType,
                 candidateId,
-                hasResume,
                 now,
                 requestId
         );

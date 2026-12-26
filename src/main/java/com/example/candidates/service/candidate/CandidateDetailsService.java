@@ -14,6 +14,7 @@ import com.example.candidates.dto.department.DepartmentHistoryResponse;
 import com.example.candidates.dto.department.DepartmentRequest;
 import com.example.candidates.dto.department.DepartmentResponse;
 import com.example.candidates.dto.department.DepartmentTransferRequest;
+import com.example.candidates.dto.event.CandidateEventType;
 import com.example.candidates.exception.domain.DuplicateResourceException;
 import com.example.candidates.exception.domain.ResourceNotFoundException;
 import com.example.candidates.repository.candidate.CandidateCompensationRepository;
@@ -22,6 +23,7 @@ import com.example.candidates.repository.candidate.CandidateRepository;
 import com.example.candidates.repository.candidate.CandidateWhereaboutsRepository;
 import com.example.candidates.repository.department.DepartmentRepository;
 import com.example.candidates.security.rbac.SecurityUtils;
+import com.example.candidates.service.messaging.OutboxService;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
@@ -44,19 +46,22 @@ public class CandidateDetailsService {
     private final CandidateWhereaboutsRepository whereaboutsRepository;
     private final CandidateCompensationRepository compensationRepository;
     private final CandidateDepartmentHistoryRepository departmentHistoryRepository;
+    private final OutboxService outboxService;
 
     public CandidateDetailsService(
             CandidateRepository candidateRepository,
             DepartmentRepository departmentRepository,
             CandidateWhereaboutsRepository whereaboutsRepository,
             CandidateCompensationRepository compensationRepository,
-            CandidateDepartmentHistoryRepository departmentHistoryRepository
+            CandidateDepartmentHistoryRepository departmentHistoryRepository,
+            OutboxService outboxService
     ) {
         this.candidateRepository = candidateRepository;
         this.departmentRepository = departmentRepository;
         this.whereaboutsRepository = whereaboutsRepository;
         this.compensationRepository = compensationRepository;
         this.departmentHistoryRepository = departmentHistoryRepository;
+        this.outboxService = outboxService;
     }
 
     // Intentionally NOT cached: response varies by role (full address for HR/ADMIN vs. redacted for RECRUITER).
@@ -91,7 +96,10 @@ public class CandidateDetailsService {
                 request.workMode(),
                 trimToNull(request.preferredLocation())
         );
-        return CandidateWhereaboutsResponse.from(whereaboutsRepository.save(entity), includeFullAddress);
+        CandidateWhereabouts saved = whereaboutsRepository.save(entity);
+        // Keep Elasticsearch city/country/workMode projection synced without indexing street address.
+        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_UPDATED, candidateId);
+        return CandidateWhereaboutsResponse.from(saved, includeFullAddress);
     }
 
     // Intentionally NOT cached: strictly restricted salary/compensation data.
@@ -163,7 +171,9 @@ public class CandidateDetailsService {
                 effectiveDate,
                 trimToNull(request.notes())
         );
-        return DepartmentHistoryResponse.from(departmentHistoryRepository.save(next));
+        CandidateDepartmentHistory saved = departmentHistoryRepository.save(next);
+        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_UPDATED, candidateId);
+        return DepartmentHistoryResponse.from(saved);
     }
 
     @Transactional(readOnly = true)

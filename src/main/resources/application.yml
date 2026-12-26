@@ -45,11 +45,21 @@ spring:
       database: ${REDIS_DATABASE:0}
       timeout: ${REDIS_TIMEOUT:2s}
       connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
+    elasticsearch:
+      repositories:
+        enabled: false
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     listener:
       auto-startup: ${app.kafka.enabled:false}
+
+  elasticsearch:
+    uris: ${ELASTICSEARCH_URIS:http://localhost:9200}
+    username: ${ELASTICSEARCH_USERNAME:}
+    password: ${ELASTICSEARCH_PASSWORD:}
+    connection-timeout: ${ELASTICSEARCH_CONNECT_TIMEOUT:2s}
+    socket-timeout: ${ELASTICSEARCH_SOCKET_TIMEOUT:5s}
 
   flyway:
     enabled: true
@@ -83,6 +93,9 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    elasticsearch:
+      enabled: ${app.elasticsearch.enabled:false}
 
 logging:
   file:
@@ -121,6 +134,9 @@ app:
     consumer:
       retry-backoff-ms: ${KAFKA_CONSUMER_RETRY_BACKOFF_MS:500}
       max-retries: ${KAFKA_CONSUMER_MAX_RETRIES:2}
+  elasticsearch:
+    enabled: ${ELASTICSEARCH_ENABLED:false}
+    index-name: ${ELASTICSEARCH_INDEX_NAME:candidates}
   cache:
     key-prefix: ${REDIS_KEY_PREFIX:candidate-mgmt:}
     candidates-ttl: ${CACHE_CANDIDATES_TTL:5m}

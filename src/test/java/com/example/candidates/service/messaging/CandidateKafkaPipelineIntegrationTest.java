@@ -102,7 +102,7 @@ class CandidateKafkaPipelineIntegrationTest {
                 .doesNotContain("Kafka")
                 .doesNotContain("Tester")
                 .doesNotContain(resumeUrl)
-                .contains("\"hasResume\":true");
+                .contains("\"candidateId\":" + candidateId);
 
         // 2. Relay pending outbox event to real embedded Kafka broker.
         int published = outboxPublisherJob.publishPendingEvents();
@@ -129,7 +129,6 @@ class CandidateKafkaPipelineIntegrationTest {
             assertThat(record.value().eventId()).isEqualTo(outbox.getEventId());
             assertThat(record.value().eventType()).isEqualTo(CandidateEventType.CANDIDATE_CREATED);
             assertThat(record.value().candidateId()).isEqualTo(candidateId);
-            assertThat(record.value().hasResume()).isTrue();
         }
     }
 
