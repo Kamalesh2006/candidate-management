@@ -77,6 +77,9 @@ public class Candidate {
     @Column(name = "is_archived", nullable = false)
     private boolean archived = false;
 
+    @Column(name = "has_photo", nullable = false)
+    private boolean hasPhoto = false;
+
     @Column(name = "archived_at")
     private Instant archivedAt;
 
@@ -242,6 +245,14 @@ public class Candidate {
 
     public boolean isArchived() {
         return archived;
+    }
+
+    public boolean hasPhoto() {
+        return hasPhoto;
+    }
+
+    public void setHasPhoto(boolean hasPhoto) {
+        this.hasPhoto = hasPhoto;
     }
 
     public Instant getArchivedAt() {

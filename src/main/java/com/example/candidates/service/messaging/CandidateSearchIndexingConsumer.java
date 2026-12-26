@@ -33,6 +33,10 @@ public class CandidateSearchIndexingConsumer {
             containerFactory = "candidateEventListenerFactory"
     )
     public void onCandidateEvent(CandidateLifecycleEvent event) {
+        if (event.eventType() == CandidateEventType.CANDIDATE_PHOTO_UPDATED
+                || event.eventType() == CandidateEventType.CANDIDATE_PHOTO_DELETED) {
+            return;
+        }
         if (event.eventType() == CandidateEventType.CANDIDATE_ARCHIVED) {
             searchIndexService.removeCandidate(event.candidateId());
         } else {

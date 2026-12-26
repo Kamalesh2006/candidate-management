@@ -315,14 +315,34 @@
             <span>Back to candidate directory</span>
           </button>
 
-          <div class="d-flex flex-wrap items-center gap-12px">
-            <h1 id="detail-name" class="font-headline fs-28px fw-600 lh-34px tracking-tight">—</h1>
-            <span id="detail-id" class="font-mono fs-12px fw-500 text-muted px-8px py-2px rounded-4px bg-surface-container border-1px border-outline-variant tabular-nums">CND-0000</span>
-            <span id="detail-status-badge" class="app-badge bg-secondary-container text-on-secondary-container">—</span>
-            <span id="detail-archived-badge" hidden class="app-badge bg-tertiary-container text-on-tertiary-container">Archived</span>
-          </div>
+          <div class="d-flex items-start gap-16px">
+            <div class="d-flex flex-col items-center gap-6px flex-shrink-0">
+              <div class="app-avatar-edit-wrap">
+                <button id="detail-avatar-trigger" type="button" class="app-avatar-edit-trigger" title="Candidate photo">
+                  <span id="detail-avatar" class="app-avatar app-avatar-lg" aria-hidden="true">?</span>
+                  <span id="detail-avatar-overlay" hidden class="app-avatar-edit-overlay" aria-hidden="true">
+                    <span id="detail-avatar-overlay-icon" class="material-symbols-outlined fs-18px">edit</span>
+                  </span>
+                </button>
+                <label id="detail-photo-edit-badge" for="detail-photo-input" hidden class="app-avatar-edit-badge cursor-pointer" title="Upload or change photo" aria-label="Edit profile photo">
+                  <span class="material-symbols-outlined fs-12px" aria-hidden="true">edit</span>
+                </label>
+                <input id="detail-photo-input" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only">
+              </div>
+              <button id="detail-photo-remove-btn" type="button" hidden class="app-btn app-btn-danger-outline app-btn-sm" aria-label="Remove profile photo">Remove</button>
+            </div>
+            <div class="d-flex flex-col gap-8px">
+              <div class="d-flex flex-wrap items-center gap-12px">
+                <h1 id="detail-name" class="font-headline fs-28px fw-600 lh-34px tracking-tight">—</h1>
+                <span id="detail-id" class="font-mono fs-12px fw-500 text-muted px-8px py-2px rounded-4px bg-surface-container border-1px border-outline-variant tabular-nums">CND-0000</span>
+                <span id="detail-status-badge" class="app-badge bg-secondary-container text-on-secondary-container">—</span>
+                <span id="detail-archived-badge" hidden class="app-badge bg-tertiary-container text-on-tertiary-container">Archived</span>
+              </div>
 
-          <p id="detail-subtitle" class="fs-16px lh-24px text-muted">—</p>
+              <p id="detail-subtitle" class="fs-16px lh-24px text-muted">—</p>
+              <p id="detail-photo-error" role="alert" hidden class="app-field-error"></p>
+            </div>
+          </div>
         </div>
 
         <div class="d-flex flex-wrap items-center gap-8px">
@@ -523,6 +543,24 @@
           <input type="hidden" id="form-id">
           <input type="hidden" id="form-version">
 
+          <div class="d-flex flex-col gap-4px">
+            <span class="fs-12px fw-600">Profile photo <span class="text-muted fw-400">(optional)</span></span>
+            <div class="d-flex items-center gap-12px">
+              <span id="form-photo-preview" class="app-avatar app-avatar-lg" aria-hidden="true">?</span>
+              <div class="d-flex flex-col gap-6px">
+                <div class="d-flex flex-wrap items-center gap-8px">
+                  <label class="app-btn app-btn-secondary app-btn-sm cursor-pointer">
+                    <span id="form-photo-btn-label">Choose photo</span>
+                    <input id="form-photo-input" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only">
+                  </label>
+                  <button id="form-photo-remove-btn" type="button" hidden class="app-btn app-btn-danger-outline app-btn-sm">Remove</button>
+                </div>
+                <span id="form-photo-meta" class="fs-12px text-muted">JPG, PNG, or WebP · Max 2 MB</span>
+              </div>
+            </div>
+            <p id="form-photo-error" role="alert" hidden class="app-field-error"></p>
+          </div>
+
           <div class="d-grid grid-cols-2 gap-12px">
             <label class="d-flex flex-col gap-4px">
               <span class="fs-12px fw-600">First name *</span>
@@ -539,15 +577,12 @@
             <input id="form-email" type="email" required placeholder="name@example.com" class="app-input">
           </label>
 
-          <div class="d-grid grid-cols-2 gap-12px">
-            <label class="d-flex flex-col gap-4px">
-              <span class="fs-12px fw-600">Phone</span>
-              <input id="form-phone" type="text" placeholder="+91-9845012345" class="app-input font-mono fs-12px">
-            </label>
-            <label class="d-flex flex-col gap-4px">
-              <span class="fs-12px fw-600">Years experience</span>
-              <input id="form-experience" type="number" step="0.1" min="0" max="80" value="0" placeholder="0" class="app-input font-mono">
-            </label>
+          <div class="d-flex flex-col gap-4px">
+            <label for="form-phone" class="fs-12px fw-600">Phone</label>
+            <div class="app-phone-group">
+              <select id="form-phone-country" aria-label="Country calling code" class="app-input app-phone-code font-mono fs-12px"></select>
+              <input id="form-phone" type="tel" placeholder="9845012345" autocomplete="tel-national" class="app-input app-phone-number font-mono fs-12px">
+            </div>
           </div>
 
           <div class="d-grid grid-cols-2 gap-12px">
@@ -563,10 +598,8 @@
 
           <div class="d-grid grid-cols-2 gap-12px">
             <label class="d-flex flex-col gap-4px">
-              <span class="fs-12px fw-600">Department</span>
-              <select id="form-department" class="app-input">
-                <option value="">None</option>
-              </select>
+              <span class="fs-12px fw-600">Years experience</span>
+              <input id="form-experience" type="number" step="0.1" min="0" max="80" value="0" placeholder="0" class="app-input font-mono">
             </label>
             <label class="d-flex flex-col gap-4px">
               <span class="fs-12px fw-600">Status</span>
@@ -581,6 +614,13 @@
               </select>
             </label>
           </div>
+
+          <label class="d-flex flex-col gap-4px">
+            <span class="fs-12px fw-600">Department</span>
+            <select id="form-department" class="app-input">
+              <option value="">None</option>
+            </select>
+          </label>
 
           <label class="d-flex flex-col gap-4px">
             <span class="fs-12px fw-600">Skills (comma-separated)</span>
@@ -817,6 +857,23 @@
       <button type="button" data-close-dialog="confirm-modal" class="app-btn app-btn-secondary">Cancel</button>
       <button id="confirm-action-btn" type="button" class="app-btn app-btn-danger">Archive</button>
     </footer>
+  </dialog>
+
+  <!-- ===================== MODAL: FULL PHOTO VIEWER ===================== -->
+  <dialog id="photo-viewer-modal" class="app-photo-modal" aria-labelledby="photo-viewer-title">
+    <header class="d-flex items-center justify-between gap-16px px-16px py-12px border-b-1px border-outline-variant bg-surface-lowest">
+      <div class="d-flex flex-col gap-2px">
+        <h2 id="photo-viewer-title" class="font-headline fs-16px fw-600 lh-20px">Profile photo</h2>
+        <span id="photo-viewer-dims" class="font-mono fs-12px text-muted tabular-nums">Loading full image...</span>
+      </div>
+      <button type="button" data-close-dialog="photo-viewer-modal" aria-label="Close photo viewer" class="app-btn app-btn-secondary app-btn-sm p-4px">
+        <span class="material-symbols-outlined fs-18px" aria-hidden="true">close</span>
+      </button>
+    </header>
+    <div class="app-photo-modal-body">
+      <p id="photo-viewer-status" class="fs-14px text-muted">Loading full-resolution photo...</p>
+      <img id="photo-viewer-img" hidden alt="Candidate profile photo" class="app-photo-modal-img">
+    </div>
   </dialog>
 
   <!-- Toast Notification -->

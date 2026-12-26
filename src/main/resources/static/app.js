@@ -31,6 +31,14 @@
     selectedCompensation: null,
     selectedHistory: [],
     pendingConfirm: null,
+    photoUrls: {},
+    photoLoading: {},
+    thumbUrls: {},
+    thumbLoading: {},
+    formPhotoFile: null,
+    formPhotoRemoved: false,
+    formPhotoPreviewUrl: null,
+    formHadExistingPhoto: false,
     csvFile: null,
     csvPollTimer: null,
     searchTimer: null
@@ -51,6 +59,537 @@
 
   function formatCandidateId(id) {
     return 'CND-' + String(id).padStart(4, '0');
+  }
+
+  function getInitials(firstName, lastName) {
+    var first = (firstName || '').trim();
+    var last = (lastName || '').trim();
+    if (first && last) {
+      return (first.charAt(0) + last.charAt(0)).toUpperCase();
+    }
+    var single = first || last;
+    if (!single) return '?';
+    var parts = single.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+    }
+    return single.slice(0, 2).toUpperCase();
+  }
+
+  function renderAvatarContent(node, url, initials) {
+    if (!node) return;
+    if (url) {
+      node.innerHTML = '<img src="' + escapeHtml(url) + '" alt="">';
+    } else {
+      node.textContent = initials || '?';
+    }
+  }
+
+  function revokePhotoUrl(id) {
+    var key = String(id);
+    if (state.photoUrls[key]) {
+      URL.revokeObjectURL(state.photoUrls[key]);
+      delete state.photoUrls[key];
+    }
+    delete state.photoLoading[key];
+    if (state.thumbUrls[key]) {
+      URL.revokeObjectURL(state.thumbUrls[key]);
+      delete state.thumbUrls[key];
+    }
+    delete state.thumbLoading[key];
+  }
+
+  function clearAllPhotoUrls() {
+    Object.keys(state.photoUrls).forEach(function (k) {
+      URL.revokeObjectURL(state.photoUrls[k]);
+    });
+    Object.keys(state.thumbUrls).forEach(function (k) {
+      URL.revokeObjectURL(state.thumbUrls[k]);
+    });
+    state.photoUrls = {};
+    state.photoLoading = {};
+    state.thumbUrls = {};
+    state.thumbLoading = {};
+  }
+
+  function clearFormPhotoPreviewUrl() {
+    if (state.formPhotoPreviewUrl) {
+      URL.revokeObjectURL(state.formPhotoPreviewUrl);
+      state.formPhotoPreviewUrl = null;
+    }
+  }
+
+  async function ensureCandidatePhotoUrl(id, hasPhoto) {
+    var key = String(id);
+    if (!hasPhoto) {
+      revokePhotoUrl(key);
+      return null;
+    }
+    if (state.photoUrls[key]) {
+      return state.photoUrls[key];
+    }
+    if (state.photoLoading[key]) {
+      return state.photoLoading[key];
+    }
+    var promise = fetch('/api/v1/candidates/' + id + '/photo', {
+      headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
+    }).then(function (res) {
+      if (!res.ok) return null;
+      return res.blob().then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        state.photoUrls[key] = url;
+        return url;
+      });
+    }).catch(function () {
+      return null;
+    }).finally(function () {
+      delete state.photoLoading[key];
+    });
+    state.photoLoading[key] = promise;
+    return promise;
+  }
+
+  async function ensureCandidateThumbUrl(id, hasPhoto) {
+    var key = String(id);
+    if (!hasPhoto) {
+      return null;
+    }
+    if (state.thumbUrls[key]) {
+      return state.thumbUrls[key];
+    }
+    if (state.thumbLoading[key]) {
+      return state.thumbLoading[key];
+    }
+    var promise = fetch('/api/v1/candidates/' + id + '/photo/thumbnail', {
+      headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
+    }).then(function (res) {
+      if (!res.ok) return null;
+      return res.blob().then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        state.thumbUrls[key] = url;
+        return url;
+      });
+    }).catch(function () {
+      return null;
+    }).finally(function () {
+      delete state.thumbLoading[key];
+    });
+    state.thumbLoading[key] = promise;
+    return promise;
+  }
+
+  function applyPhotoToDom(id, fullUrl, thumbUrl) {
+    var key = String(id);
+    var listUrl = thumbUrl !== undefined ? thumbUrl : fullUrl;
+    document.querySelectorAll('[data-avatar-id="' + key + '"]').forEach(function (node) {
+      renderAvatarContent(node, listUrl, node.getAttribute('data-initials') || '?');
+    });
+    if (state.selectedCandidate && String(state.selectedCandidate.id) === key) {
+      var detailAvatar = el('detail-avatar');
+      if (detailAvatar) {
+        renderAvatarContent(detailAvatar, fullUrl, getInitials(state.selectedCandidate.firstName, state.selectedCandidate.lastName));
+      }
+    }
+  }
+
+  function hydrateCandidatePhotos(list) {
+    (list || []).forEach(function (c) {
+      if (!c || !c.hasPhoto) return;
+      var key = String(c.id);
+      if (state.thumbUrls[key]) {
+        document.querySelectorAll('[data-avatar-id="' + key + '"]').forEach(function (node) {
+          renderAvatarContent(node, state.thumbUrls[key], node.getAttribute('data-initials') || '?');
+        });
+        return;
+      }
+      ensureCandidateThumbUrl(c.id, true).then(function (url) {
+        if (url) {
+          document.querySelectorAll('[data-avatar-id="' + key + '"]').forEach(function (node) {
+            renderAvatarContent(node, url, node.getAttribute('data-initials') || '?');
+          });
+        }
+      });
+    });
+  }
+
+  function updateFormPhotoPreview() {
+    var preview = el('form-photo-preview');
+    var removeBtn = el('form-photo-remove-btn');
+    var btnLabel = el('form-photo-btn-label');
+    var meta = el('form-photo-meta');
+    if (!preview) return;
+    var initials = getInitials(el('form-first-name').value, el('form-last-name').value);
+    var editId = el('form-id').value;
+    var url = null;
+    if (state.formPhotoPreviewUrl) {
+      url = state.formPhotoPreviewUrl;
+      meta.textContent = state.formPhotoFile
+        ? state.formPhotoFile.name + ' (' + (state.formPhotoFile.size / 1024).toFixed(0) + ' KB)'
+        : 'JPG, PNG, or WebP · Max 2 MB';
+    } else if (!state.formPhotoRemoved && editId && state.formHadExistingPhoto && state.photoUrls[String(editId)]) {
+      url = state.photoUrls[String(editId)];
+      meta.textContent = 'Current profile photo · Max 2 MB to replace';
+    } else {
+      meta.textContent = 'JPG, PNG, or WebP · Max 2 MB';
+    }
+    renderAvatarContent(preview, url, initials);
+    var hasVisiblePhoto = Boolean(state.formPhotoFile || (!state.formPhotoRemoved && editId && state.formHadExistingPhoto));
+    preview.classList.toggle('app-avatar-clickable', Boolean(url));
+    preview.title = url ? 'Click to view full photo' : '';
+    if (removeBtn) removeBtn.hidden = !hasVisiblePhoto;
+    if (btnLabel) btnLabel.textContent = hasVisiblePhoto ? 'Change photo' : 'Choose photo';
+  }
+
+  async function openPhotoViewerForCandidate(candidate) {
+    if (!candidate || !candidate.hasPhoto) return;
+    var modal = el('photo-viewer-modal');
+    var titleEl = el('photo-viewer-title');
+    var dimsEl = el('photo-viewer-dims');
+    var statusEl = el('photo-viewer-status');
+    var imgEl = el('photo-viewer-img');
+
+    titleEl.textContent = (candidate.firstName + ' ' + candidate.lastName).trim() || 'Profile photo';
+    dimsEl.textContent = 'Loading full image...';
+    statusEl.textContent = 'Loading full-resolution photo...';
+    statusEl.hidden = false;
+    imgEl.hidden = true;
+    imgEl.removeAttribute('src');
+    modal.showModal();
+
+    var url = await ensureCandidatePhotoUrl(candidate.id, true);
+    if (!modal.open) return;
+    if (!url) {
+      dimsEl.textContent = 'Unavailable';
+      statusEl.textContent = 'Unable to load full-resolution photo.';
+      return;
+    }
+    imgEl.onload = function () {
+      dimsEl.textContent = imgEl.naturalWidth + ' × ' + imgEl.naturalHeight + ' px';
+      statusEl.hidden = true;
+      imgEl.hidden = false;
+    };
+    imgEl.onerror = function () {
+      dimsEl.textContent = 'Unavailable';
+      statusEl.textContent = 'Unable to display photo.';
+      statusEl.hidden = false;
+      imgEl.hidden = true;
+    };
+    imgEl.alt = titleEl.textContent + ' profile photo';
+    imgEl.src = url;
+  }
+
+  function openPhotoViewerFromUrl(title, url) {
+    if (!url) return;
+    var modal = el('photo-viewer-modal');
+    var titleEl = el('photo-viewer-title');
+    var dimsEl = el('photo-viewer-dims');
+    var statusEl = el('photo-viewer-status');
+    var imgEl = el('photo-viewer-img');
+
+    titleEl.textContent = title || 'Profile photo';
+    dimsEl.textContent = 'Loading full image...';
+    statusEl.hidden = true;
+    imgEl.hidden = true;
+    imgEl.onload = function () {
+      dimsEl.textContent = imgEl.naturalWidth + ' × ' + imgEl.naturalHeight + ' px';
+      imgEl.hidden = false;
+    };
+    imgEl.alt = titleEl.textContent + ' profile photo';
+    imgEl.src = url;
+    modal.showModal();
+  }
+
+  function syncCandidateHasPhoto(candidateId, hasPhoto) {
+    var key = String(candidateId);
+    state.candidates = state.candidates.map(function (c) {
+      return String(c.id) === key ? Object.assign({}, c, { hasPhoto: hasPhoto }) : c;
+    });
+    if (state.selectedCandidate && String(state.selectedCandidate.id) === key) {
+      state.selectedCandidate = Object.assign({}, state.selectedCandidate, { hasPhoto: hasPhoto });
+    }
+  }
+
+  async function uploadCandidatePhoto(candidateId, file) {
+    var fd = new FormData();
+    fd.append('file', file);
+    await apiFetch('/api/v1/candidates/' + candidateId + '/photo', {
+      method: 'PUT',
+      body: fd
+    });
+    revokePhotoUrl(candidateId);
+    var fullUrl = await ensureCandidatePhotoUrl(candidateId, true);
+    var thumbUrl = await ensureCandidateThumbUrl(candidateId, true);
+    syncCandidateHasPhoto(candidateId, true);
+    applyPhotoToDom(candidateId, fullUrl, thumbUrl || fullUrl);
+    return fullUrl;
+  }
+
+  async function removeCandidatePhoto(candidateId) {
+    await apiFetch('/api/v1/candidates/' + candidateId + '/photo', {
+      method: 'DELETE'
+    });
+    revokePhotoUrl(candidateId);
+    syncCandidateHasPhoto(candidateId, false);
+    applyPhotoToDom(candidateId, null, null);
+  }
+
+  function getInitials(firstName, lastName) {
+    var first = (firstName || '').trim();
+    var last = (lastName || '').trim();
+    if (first && last) {
+      return (first.charAt(0) + last.charAt(0)).toUpperCase();
+    }
+    var single = first || last;
+    if (!single) return '?';
+    var parts = single.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+    }
+    return single.slice(0, 2).toUpperCase();
+  }
+
+  function renderAvatarContent(node, url, initials) {
+    if (!node) return;
+    if (url) {
+      node.innerHTML = '<img src="' + escapeHtml(url) + '" alt="">';
+    } else {
+      node.textContent = initials || '?';
+    }
+  }
+
+  function revokePhotoUrl(id) {
+    var key = String(id);
+    if (state.photoUrls[key]) {
+      URL.revokeObjectURL(state.photoUrls[key]);
+      delete state.photoUrls[key];
+    }
+    delete state.photoLoading[key];
+    if (state.thumbUrls[key]) {
+      URL.revokeObjectURL(state.thumbUrls[key]);
+      delete state.thumbUrls[key];
+    }
+    delete state.thumbLoading[key];
+  }
+
+  function clearAllPhotoUrls() {
+    Object.keys(state.photoUrls).forEach(function (k) {
+      URL.revokeObjectURL(state.photoUrls[k]);
+    });
+    Object.keys(state.thumbUrls).forEach(function (k) {
+      URL.revokeObjectURL(state.thumbUrls[k]);
+    });
+    state.photoUrls = {};
+    state.photoLoading = {};
+    state.thumbUrls = {};
+    state.thumbLoading = {};
+  }
+
+  function clearFormPhotoPreviewUrl() {
+    if (state.formPhotoPreviewUrl) {
+      URL.revokeObjectURL(state.formPhotoPreviewUrl);
+      state.formPhotoPreviewUrl = null;
+    }
+  }
+
+  async function ensureCandidatePhotoUrl(id, hasPhoto) {
+    var key = String(id);
+    if (!hasPhoto) {
+      revokePhotoUrl(key);
+      return null;
+    }
+    if (state.photoUrls[key]) {
+      return state.photoUrls[key];
+    }
+    if (state.photoLoading[key]) {
+      return state.photoLoading[key];
+    }
+    var promise = fetch('/api/v1/candidates/' + id + '/photo', {
+      headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
+    }).then(function (res) {
+      if (!res.ok) return null;
+      return res.blob().then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        state.photoUrls[key] = url;
+        return url;
+      });
+    }).catch(function () {
+      return null;
+    }).finally(function () {
+      delete state.photoLoading[key];
+    });
+    state.photoLoading[key] = promise;
+    return promise;
+  }
+
+  async function ensureCandidateThumbUrl(id, hasPhoto) {
+    var key = String(id);
+    if (!hasPhoto) {
+      return null;
+    }
+    if (state.thumbUrls[key]) {
+      return state.thumbUrls[key];
+    }
+    if (state.thumbLoading[key]) {
+      return state.thumbLoading[key];
+    }
+    var promise = fetch('/api/v1/candidates/' + id + '/photo/thumbnail', {
+      headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
+    }).then(function (res) {
+      if (!res.ok) return null;
+      return res.blob().then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        state.thumbUrls[key] = url;
+        return url;
+      });
+    }).catch(function () {
+      return null;
+    }).finally(function () {
+      delete state.thumbLoading[key];
+    });
+    state.thumbLoading[key] = promise;
+    return promise;
+  }
+
+  function applyPhotoToDom(id, fullUrl, thumbUrl) {
+    var key = String(id);
+    var listUrl = thumbUrl !== undefined ? thumbUrl : fullUrl;
+    document.querySelectorAll('[data-avatar-id="' + key + '"]').forEach(function (node) {
+      renderAvatarContent(node, listUrl, node.getAttribute('data-initials') || '?');
+    });
+    if (state.selectedCandidate && String(state.selectedCandidate.id) === key) {
+      var detailAvatar = el('detail-avatar');
+      if (detailAvatar) {
+        renderAvatarContent(detailAvatar, fullUrl, getInitials(state.selectedCandidate.firstName, state.selectedCandidate.lastName));
+      }
+    }
+  }
+
+  function hydrateCandidatePhotos(list) {
+    (list || []).forEach(function (c) {
+      if (!c || !c.hasPhoto) return;
+      var key = String(c.id);
+      if (state.thumbUrls[key]) {
+        document.querySelectorAll('[data-avatar-id="' + key + '"]').forEach(function (node) {
+          renderAvatarContent(node, state.thumbUrls[key], node.getAttribute('data-initials') || '?');
+        });
+        return;
+      }
+      ensureCandidateThumbUrl(c.id, true).then(function (url) {
+        if (url) {
+          document.querySelectorAll('[data-avatar-id="' + key + '"]').forEach(function (node) {
+            renderAvatarContent(node, url, node.getAttribute('data-initials') || '?');
+          });
+        }
+      });
+    });
+  }
+
+  function updateFormPhotoPreview() {
+    var preview = el('form-photo-preview');
+    var removeBtn = el('form-photo-remove-btn');
+    var btnLabel = el('form-photo-btn-label');
+    var meta = el('form-photo-meta');
+    if (!preview) return;
+    var initials = getInitials(el('form-first-name').value, el('form-last-name').value);
+    var editId = el('form-id').value;
+    var url = null;
+    if (state.formPhotoPreviewUrl) {
+      url = state.formPhotoPreviewUrl;
+      meta.textContent = state.formPhotoFile
+        ? state.formPhotoFile.name + ' (' + (state.formPhotoFile.size / 1024).toFixed(0) + ' KB)'
+        : 'JPG, PNG, or WebP · Max 2 MB';
+    } else if (!state.formPhotoRemoved && editId && state.formHadExistingPhoto && state.photoUrls[String(editId)]) {
+      url = state.photoUrls[String(editId)];
+      meta.textContent = 'Current profile photo · Max 2 MB to replace';
+    } else {
+      meta.textContent = 'JPG, PNG, or WebP · Max 2 MB';
+    }
+    renderAvatarContent(preview, url, initials);
+    var hasVisiblePhoto = Boolean(state.formPhotoFile || (!state.formPhotoRemoved && editId && state.formHadExistingPhoto));
+    preview.classList.toggle('app-avatar-clickable', Boolean(url));
+    preview.title = url ? 'Click to view full photo' : '';
+    if (removeBtn) removeBtn.hidden = !hasVisiblePhoto;
+    if (btnLabel) btnLabel.textContent = hasVisiblePhoto ? 'Change photo' : 'Choose photo';
+  }
+
+  async function openPhotoViewerForCandidate(candidate) {
+    if (!candidate || !candidate.hasPhoto) return;
+    var modal = el('photo-viewer-modal');
+    var titleEl = el('photo-viewer-title');
+    var dimsEl = el('photo-viewer-dims');
+    var statusEl = el('photo-viewer-status');
+    var imgEl = el('photo-viewer-img');
+
+    titleEl.textContent = (candidate.firstName + ' ' + candidate.lastName).trim() || 'Profile photo';
+    dimsEl.textContent = 'Loading full image...';
+    statusEl.textContent = 'Loading full-resolution photo...';
+    statusEl.hidden = false;
+    imgEl.hidden = true;
+    imgEl.removeAttribute('src');
+    modal.showModal();
+
+    var url = await ensureCandidatePhotoUrl(candidate.id, true);
+    if (!modal.open) return;
+    if (!url) {
+      dimsEl.textContent = 'Unavailable';
+      statusEl.textContent = 'Unable to load full-resolution photo.';
+      return;
+    }
+    imgEl.onload = function () {
+      dimsEl.textContent = imgEl.naturalWidth + ' × ' + imgEl.naturalHeight + ' px';
+      statusEl.hidden = true;
+      imgEl.hidden = false;
+    };
+    imgEl.onerror = function () {
+      dimsEl.textContent = 'Unavailable';
+      statusEl.textContent = 'Unable to display photo.';
+      statusEl.hidden = false;
+      imgEl.hidden = true;
+    };
+    imgEl.alt = titleEl.textContent + ' profile photo';
+    imgEl.src = url;
+  }
+
+  function openPhotoViewerFromUrl(title, url) {
+    if (!url) return;
+    var modal = el('photo-viewer-modal');
+    var titleEl = el('photo-viewer-title');
+    var dimsEl = el('photo-viewer-dims');
+    var statusEl = el('photo-viewer-status');
+    var imgEl = el('photo-viewer-img');
+
+    titleEl.textContent = title || 'Profile photo';
+    dimsEl.textContent = 'Loading full image...';
+    statusEl.hidden = true;
+    imgEl.hidden = true;
+    imgEl.onload = function () {
+      dimsEl.textContent = imgEl.naturalWidth + ' × ' + imgEl.naturalHeight + ' px';
+      imgEl.hidden = false;
+    };
+    imgEl.alt = titleEl.textContent + ' profile photo';
+    imgEl.src = url;
+    modal.showModal();
+  }
+
+  async function uploadCandidatePhoto(candidateId, file) {
+    var fd = new FormData();
+    fd.append('file', file);
+    await apiFetch('/api/v1/candidates/' + candidateId + '/photo', {
+      method: 'PUT',
+      body: fd
+    });
+    revokePhotoUrl(candidateId);
+    var url = await ensureCandidatePhotoUrl(candidateId, true);
+    applyPhotoToDom(candidateId, url);
+    return url;
+  }
+
+  async function removeCandidatePhoto(candidateId) {
+    await apiFetch('/api/v1/candidates/' + candidateId + '/photo', {
+      method: 'DELETE'
+    });
+    revokePhotoUrl(candidateId);
+    applyPhotoToDom(candidateId, null);
   }
 
   function formatDate(iso) {
@@ -197,9 +736,105 @@
     });
   }
 
+  var PHONE_COUNTRIES = [
+    { iso: 'IN', name: 'India', code: '+91', sample: '9845012345' },
+    { iso: 'US', name: 'United States', code: '+1', sample: '4155550199' },
+    { iso: 'GB', name: 'United Kingdom', code: '+44', sample: '7700900123' },
+    { iso: 'SG', name: 'Singapore', code: '+65', sample: '81234567' },
+    { iso: 'AU', name: 'Australia', code: '+61', sample: '412345678' },
+    { iso: 'AE', name: 'UAE', code: '+971', sample: '501234567' },
+    { iso: 'DE', name: 'Germany', code: '+49', sample: '15123456789' },
+    { iso: 'FR', name: 'France', code: '+33', sample: '612345678' },
+    { iso: 'NL', name: 'Netherlands', code: '+31', sample: '612345678' },
+    { iso: 'IE', name: 'Ireland', code: '+353', sample: '871234567' },
+    { iso: 'CH', name: 'Switzerland', code: '+41', sample: '791234567' },
+    { iso: 'JP', name: 'Japan', code: '+81', sample: '9012345678' },
+    { iso: 'KR', name: 'South Korea', code: '+82', sample: '1012345678' },
+    { iso: 'CN', name: 'China', code: '+86', sample: '13800138000' },
+    { iso: 'MY', name: 'Malaysia', code: '+60', sample: '123456789' },
+    { iso: 'ID', name: 'Indonesia', code: '+62', sample: '81234567890' },
+    { iso: 'PH', name: 'Philippines', code: '+63', sample: '9171234567' },
+    { iso: 'NZ', name: 'New Zealand', code: '+64', sample: '211234567' },
+    { iso: 'BR', name: 'Brazil', code: '+55', sample: '11987654321' },
+    { iso: 'MX', name: 'Mexico', code: '+52', sample: '5512345678' },
+    { iso: 'ZA', name: 'South Africa', code: '+27', sample: '821234567' },
+    { iso: 'OTHER', name: 'Other', code: '', sample: '+CC-9845012345' }
+  ];
+
+  var DEFAULT_PHONE_CODE = '+91';
+
+  function populatePhoneCountrySelect() {
+    var select = el('form-phone-country');
+    if (!select) return;
+    select.innerHTML = PHONE_COUNTRIES.map(function (c) {
+      var label = c.code ? c.iso + ' ' + c.code : 'Other';
+      return '<option value="' + escapeHtml(c.code) + '" title="' + escapeHtml(c.name) + '">' + escapeHtml(label) + '</option>';
+    }).join('');
+    select.value = DEFAULT_PHONE_CODE;
+    updatePhonePlaceholder();
+  }
+
+  function updatePhonePlaceholder() {
+    var select = el('form-phone-country');
+    var input = el('form-phone');
+    if (!select || !input) return;
+    var code = select.value;
+    var match = PHONE_COUNTRIES.find(function (c) { return c.code === code; });
+    input.placeholder = match ? match.sample : '9845012345';
+  }
+
+  function applyPhoneValue(rawPhone) {
+    var select = el('form-phone-country');
+    var input = el('form-phone');
+    if (!select || !input) return;
+    var trimmed = (rawPhone || '').trim();
+    if (!trimmed) {
+      select.value = DEFAULT_PHONE_CODE;
+      input.value = '';
+      updatePhonePlaceholder();
+      return;
+    }
+    var sorted = PHONE_COUNTRIES
+      .filter(function (c) { return Boolean(c.code); })
+      .sort(function (a, b) { return b.code.length - a.code.length; });
+    for (var i = 0; i < sorted.length; i++) {
+      var code = sorted[i].code;
+      if (trimmed === code || trimmed.indexOf(code + '-') === 0 || trimmed.indexOf(code + ' ') === 0) {
+        select.value = code;
+        input.value = trimmed.slice(code.length).replace(/^[-\s]+/, '');
+        updatePhonePlaceholder();
+        return;
+      }
+      if (trimmed.indexOf(code) === 0 && trimmed.length > code.length && /^[0-9(]/.test(trimmed.charAt(code.length))) {
+        select.value = code;
+        input.value = trimmed.slice(code.length);
+        updatePhonePlaceholder();
+        return;
+      }
+    }
+    // Unlisted country code or local format: preserve verbatim without losing digits.
+    select.value = '';
+    input.value = trimmed;
+    updatePhonePlaceholder();
+  }
+
+  function buildPhoneValue() {
+    var select = el('form-phone-country');
+    var input = el('form-phone');
+    if (!input) return null;
+    var raw = input.value.trim();
+    if (!raw) return null;
+    // Respect pasted/typed full international numbers starting with '+'.
+    if (raw.charAt(0) === '+') return raw;
+    var prefix = select ? select.value : '';
+    if (!prefix) return raw;
+    return prefix + '-' + raw.replace(/^[-\s]+/, '');
+  }
+
   function showInputError(input, message) {
     if (!input || !input.parentNode) return false;
     var errId = input.id + '-error';
+    var anchor = input.closest('.app-phone-group') || input;
     var existing = el(errId);
     if (existing) {
       existing.textContent = message;
@@ -209,7 +844,7 @@
       p.className = 'app-field-error';
       p.setAttribute('role', 'alert');
       p.textContent = message;
-      input.insertAdjacentElement('afterend', p);
+      anchor.insertAdjacentElement('afterend', p);
     }
     input.classList.add('app-input-error');
     input.setAttribute('aria-invalid', 'true');
@@ -293,6 +928,8 @@
     state.token = null;
     state.username = null;
     state.roles = [];
+    clearAllPhotoUrls();
+    clearFormPhotoPreviewUrl();
     stopCsvPolling();
     try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
   }
@@ -638,11 +1275,26 @@
           : '<button type="button" data-action="archive" data-id="' + c.id + '" class="app-btn app-btn-danger-outline app-btn-sm">Archive</button>')
         : '';
 
+      var initials = escapeHtml(getInitials(c.firstName, c.lastName));
+      var cachedPhotoUrl = c.hasPhoto ? state.thumbUrls[String(c.id)] : null;
+      var avatarInner = cachedPhotoUrl
+        ? '<img src="' + escapeHtml(cachedPhotoUrl) + '" alt="">'
+        : initials;
+
+      var avatarOpen = c.hasPhoto
+        ? '<span class="app-avatar app-avatar-sm app-avatar-clickable" data-avatar-id="' + c.id + '" data-initials="' + initials + '" title="Click to view full photo" aria-hidden="true">'
+        : '<span class="app-avatar app-avatar-sm" data-avatar-id="' + c.id + '" data-initials="' + initials + '" aria-hidden="true">';
+
       return '<tr>' +
         '<td class="font-mono fs-12px text-muted tabular-nums whitespace-nowrap">' + formatCandidateId(c.id) + '</td>' +
         '<td>' +
-          '<div class="fw-600">' + fullName + archivedChip + '</div>' +
-          '<div class="fs-12px text-muted">' + escapeHtml(c.email) + '</div>' +
+          '<div class="d-flex items-center gap-12px">' +
+            avatarOpen + avatarInner + '</span>' +
+            '<div>' +
+              '<div class="fw-600">' + fullName + archivedChip + '</div>' +
+              '<div class="fs-12px text-muted">' + escapeHtml(c.email) + '</div>' +
+            '</div>' +
+          '</div>' +
         '</td>' +
         '<td>' +
           '<div>' + escapeHtml(c.currentTitle || '—') + '</div>' +
@@ -661,6 +1313,7 @@
         '</td>' +
       '</tr>';
     }).join('');
+    hydrateCandidatePhotos(state.candidates);
   }
 
   function renderPagination(pageData) {
@@ -754,6 +1407,24 @@
   function renderCandidateCoreDetails(c) {
     el('detail-name').textContent = c.firstName + ' ' + c.lastName;
     el('detail-id').textContent = formatCandidateId(c.id);
+    var detailAvatar = el('detail-avatar');
+    if (detailAvatar) {
+      var initials = getInitials(c.firstName, c.lastName);
+      var cachedUrl = c.hasPhoto ? state.photoUrls[String(c.id)] : null;
+      renderAvatarContent(detailAvatar, cachedUrl, initials);
+      if (c.hasPhoto && !cachedUrl) {
+        ensureCandidatePhotoUrl(c.id, true).then(function (url) {
+          if (url && state.selectedCandidate && String(state.selectedCandidate.id) === String(c.id)) {
+            renderAvatarContent(el('detail-avatar'), url, initials);
+          }
+        });
+      }
+    }
+    var detailPhotoErr = el('detail-photo-error');
+    if (detailPhotoErr) {
+      detailPhotoErr.textContent = '';
+      detailPhotoErr.hidden = true;
+    }
     var statusBadge = el('detail-status-badge');
     statusBadge.textContent = STATUS_LABELS[c.status] || c.status;
     statusBadge.className = 'app-badge ' + statusBadgeClass(c.status);
@@ -796,6 +1467,23 @@
 
     el('detail-skills-add-row').hidden = !editable;
     el('detail-edit-btn').hidden = !editable;
+    el('detail-photo-input').disabled = !editable;
+    var avatarTrigger = el('detail-avatar-trigger');
+    var overlayIcon = el('detail-avatar-overlay-icon');
+    var canClickAvatar = Boolean(c.hasPhoto || editable);
+    if (avatarTrigger) {
+      avatarTrigger.classList.toggle('is-editable', canClickAvatar);
+      avatarTrigger.disabled = !canClickAvatar;
+      avatarTrigger.title = c.hasPhoto
+        ? 'Click to view full photo'
+        : (editable ? 'Click to upload profile photo' : 'Candidate photo');
+    }
+    if (overlayIcon) {
+      overlayIcon.textContent = c.hasPhoto ? 'zoom_in' : 'edit';
+    }
+    el('detail-avatar-overlay').hidden = !canClickAvatar;
+    el('detail-photo-edit-badge').hidden = !editable;
+    el('detail-photo-remove-btn').hidden = !(editable && c.hasPhoto);
     el('detail-status-select').hidden = !editable;
     el('detail-status-select').value = c.status;
     el('open-transfer-btn').hidden = !editable;
@@ -844,6 +1532,7 @@
         '<td class="fs-12px text-muted">' + escapeHtml(h.notes || '—') + '</td>' +
       '</tr>';
     }).join('');
+    hydrateCandidatePhotos(state.candidates);
   }
 
   function renderWhereabouts(w) {
@@ -880,6 +1569,12 @@
   /* ---------------- CREATE / EDIT DRAWER ---------------- */
   function openCandidateDrawer(candidate) {
     clearFormErrors(el('candidate-form'), el('candidate-form-error'));
+    clearFormPhotoPreviewUrl();
+    state.formPhotoFile = null;
+    state.formPhotoRemoved = false;
+    state.formHadExistingPhoto = Boolean(candidate && candidate.hasPhoto);
+    el('form-photo-error').textContent = '';
+    el('form-photo-error').hidden = true;
     el('candidate-form').reset();
     if (candidate) {
       el('drawer-title').textContent = 'Edit ' + candidate.firstName + ' ' + candidate.lastName;
@@ -888,7 +1583,7 @@
       el('form-first-name').value = candidate.firstName || '';
       el('form-last-name').value = candidate.lastName || '';
       el('form-email').value = candidate.email || '';
-      el('form-phone').value = candidate.phone || '';
+      applyPhoneValue(candidate.phone || '');
       el('form-experience').value = candidate.yearsExperience != null ? candidate.yearsExperience : 0;
       el('form-title').value = candidate.currentTitle || '';
       el('form-company').value = candidate.currentCompany || '';
@@ -897,12 +1592,22 @@
       el('form-skills').value = (candidate.skills || []).join(', ');
       el('form-resume-url').value = candidate.resumeUrl || '';
       el('form-notes').value = candidate.notes || '';
+      updateFormPhotoPreview();
+      if (candidate.hasPhoto && !state.photoUrls[String(candidate.id)]) {
+        ensureCandidatePhotoUrl(candidate.id, true).then(function (url) {
+          if (url && el('form-id').value === String(candidate.id) && !state.formPhotoFile && !state.formPhotoRemoved) {
+            updateFormPhotoPreview();
+          }
+        });
+      }
     } else {
       el('drawer-title').textContent = 'Add candidate';
       el('form-id').value = '';
       el('form-version').value = '';
+      applyPhoneValue('');
       el('form-experience').value = '0';
       el('form-status').value = 'NEW';
+      updateFormPhotoPreview();
     }
     el('candidate-drawer').showModal();
   }
@@ -912,6 +1617,8 @@
     var form = el('candidate-form');
     var errBox = el('candidate-form-error');
     clearFormErrors(form, errBox);
+    el('form-photo-error').textContent = '';
+    el('form-photo-error').hidden = true;
 
     var id = el('form-id').value;
     var expRaw = el('form-experience').value;
@@ -923,7 +1630,7 @@
       firstName: el('form-first-name').value.trim(),
       lastName: el('form-last-name').value.trim(),
       email: el('form-email').value.trim(),
-      phone: el('form-phone').value.trim() || null,
+      phone: buildPhoneValue(),
       currentTitle: el('form-title').value.trim() || null,
       currentCompany: el('form-company').value.trim() || null,
       yearsExperience: expRaw === '' ? 0 : Number(expRaw),
@@ -938,20 +1645,50 @@
     try {
       el('candidate-form-submit').disabled = true;
       var saved;
-      if (id) {
+      var isUpdate = Boolean(id);
+      if (isUpdate) {
         saved = await apiFetch('/api/v1/candidates/' + id, {
           method: 'PUT',
           body: JSON.stringify(payload)
         });
-        showToast('Candidate updated.', 'success');
       } else {
         saved = await apiFetch('/api/v1/candidates', {
           method: 'POST',
           headers: { 'Idempotency-Key': uuid() },
           body: JSON.stringify(payload)
         });
-        showToast('Candidate created.', 'success');
       }
+
+      if (state.formPhotoFile) {
+        try {
+          await uploadCandidatePhoto(saved.id, state.formPhotoFile);
+          saved = Object.assign({}, saved, { hasPhoto: true });
+        } catch (photoErr) {
+          if (photoErr.message === 'Unauthorized') return;
+          // Switch drawer to edit mode so retrying the photo won't create a duplicate candidate.
+          el('form-id').value = saved.id;
+          el('form-version').value = saved.version != null ? saved.version : '';
+          el('drawer-title').textContent = 'Edit ' + saved.firstName + ' ' + saved.lastName;
+          state.formHadExistingPhoto = Boolean(saved.hasPhoto);
+          el('form-photo-error').textContent = photoErr.message || 'Failed to upload profile photo.';
+          el('form-photo-error').hidden = false;
+          if (!el('view-details').hidden && state.selectedCandidate && String(state.selectedCandidate.id) === String(saved.id)) {
+            await openCandidateDetails(saved.id, saved.archived);
+          } else {
+            await loadCandidates();
+          }
+          showToast(isUpdate ? 'Details saved, but photo was rejected.' : 'Candidate created, but photo was rejected.', 'error');
+          return;
+        }
+      } else if (state.formPhotoRemoved && state.formHadExistingPhoto) {
+        await removeCandidatePhoto(saved.id);
+        saved = Object.assign({}, saved, { hasPhoto: false });
+      }
+
+      showToast(isUpdate ? 'Candidate updated.' : 'Candidate created.', 'success');
+      clearFormPhotoPreviewUrl();
+      state.formPhotoFile = null;
+      state.formPhotoRemoved = false;
       el('candidate-drawer').close();
       if (!el('view-details').hidden && state.selectedCandidate && String(state.selectedCandidate.id) === String(saved.id)) {
         await openCandidateDetails(saved.id, saved.archived);
@@ -1243,6 +1980,15 @@
 
     // Table actions
     el('candidate-tbody').addEventListener('click', function (e) {
+      var avatar = e.target.closest('[data-avatar-id]');
+      if (avatar) {
+        var avatarCandId = Number(avatar.getAttribute('data-avatar-id'));
+        var avatarCand = state.candidates.find(function (c) { return c.id === avatarCandId; });
+        if (avatarCand && avatarCand.hasPhoto) {
+          openPhotoViewerForCandidate(avatarCand);
+        }
+        return;
+      }
       var btn = e.target.closest('button[data-action]');
       if (!btn) return;
       var action = btn.getAttribute('data-action');
@@ -1275,6 +2021,92 @@
 
     // Directory & Detail actions
     el('open-add-btn').addEventListener('click', function () { openCandidateDrawer(null); });
+    populatePhoneCountrySelect();
+    el('form-phone-country').addEventListener('change', function () {
+      updatePhonePlaceholder();
+      clearInputError(el('form-phone'));
+    });
+    el('form-first-name').addEventListener('input', updateFormPhotoPreview);
+    el('form-last-name').addEventListener('input', updateFormPhotoPreview);
+    el('form-photo-input').addEventListener('change', function (e) {
+      var file = e.target.files[0];
+      el('form-photo-error').textContent = '';
+      el('form-photo-error').hidden = true;
+      if (!file) return;
+      clearFormPhotoPreviewUrl();
+      state.formPhotoFile = file;
+      state.formPhotoRemoved = false;
+      state.formPhotoPreviewUrl = URL.createObjectURL(file);
+      updateFormPhotoPreview();
+    });
+    el('form-photo-remove-btn').addEventListener('click', function () {
+      el('form-photo-error').textContent = '';
+      el('form-photo-error').hidden = true;
+      clearFormPhotoPreviewUrl();
+      el('form-photo-input').value = '';
+      state.formPhotoFile = null;
+      state.formPhotoRemoved = true;
+      updateFormPhotoPreview();
+    });
+    el('detail-avatar-trigger').addEventListener('click', function () {
+      var c = state.selectedCandidate;
+      if (!c) return;
+      if (c.hasPhoto) {
+        openPhotoViewerForCandidate(c);
+      } else if (canWriteCandidate() && !c.archived) {
+        el('detail-photo-input').click();
+      }
+    });
+    el('form-photo-preview').addEventListener('click', function () {
+      var title = (el('form-first-name').value.trim() + ' ' + el('form-last-name').value.trim()).trim() || 'Profile photo';
+      if (state.formPhotoPreviewUrl) {
+        openPhotoViewerFromUrl(title, state.formPhotoPreviewUrl);
+        return;
+      }
+      var editId = el('form-id').value;
+      if (!state.formPhotoRemoved && editId && state.formHadExistingPhoto) {
+        openPhotoViewerForCandidate({ id: Number(editId), firstName: el('form-first-name').value, lastName: el('form-last-name').value, hasPhoto: true });
+      }
+    });
+    el('photo-viewer-modal').addEventListener('click', function (e) {
+      if (e.target === el('photo-viewer-modal')) {
+        el('photo-viewer-modal').close();
+      }
+    });
+    el('detail-photo-input').addEventListener('change', async function (e) {
+      var file = e.target.files[0];
+      e.target.value = '';
+      if (!file || !state.selectedCandidate) return;
+      var errEl = el('detail-photo-error');
+      errEl.textContent = '';
+      errEl.hidden = true;
+      try {
+        await uploadCandidatePhoto(state.selectedCandidate.id, file);
+        state.selectedCandidate = Object.assign({}, state.selectedCandidate, { hasPhoto: true });
+        renderCandidateCoreDetails(state.selectedCandidate);
+        showToast('Profile photo updated.', 'success');
+      } catch (err) {
+        if (err.message === 'Unauthorized') return;
+        errEl.textContent = err.message || 'Unable to upload profile photo.';
+        errEl.hidden = false;
+      }
+    });
+    el('detail-photo-remove-btn').addEventListener('click', async function () {
+      if (!state.selectedCandidate) return;
+      var errEl = el('detail-photo-error');
+      errEl.textContent = '';
+      errEl.hidden = true;
+      try {
+        await removeCandidatePhoto(state.selectedCandidate.id);
+        state.selectedCandidate = Object.assign({}, state.selectedCandidate, { hasPhoto: false });
+        renderCandidateCoreDetails(state.selectedCandidate);
+        showToast('Profile photo removed.', 'success');
+      } catch (err) {
+        if (err.message === 'Unauthorized') return;
+        errEl.textContent = err.message || 'Unable to remove profile photo.';
+        errEl.hidden = false;
+      }
+    });
     el('candidate-form').addEventListener('submit', submitCandidateForm);
     wireFieldErrorClear(el('candidate-form'));
     wireFieldErrorClear(el('whereabouts-form'));

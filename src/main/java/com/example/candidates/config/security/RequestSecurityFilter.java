@@ -32,6 +32,8 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
 
     private static final Set<String> BODY_METHODS = Set.of("POST", "PUT", "PATCH");
     private static final Pattern CANDIDATE_BY_ID_URI = Pattern.compile("^/api/v1/candidates/\\d+$");
+    private static final Pattern CANDIDATE_PHOTO_URI = Pattern.compile("^/api/v1/candidates/\\d+/photo$");
+    private static final Pattern CANDIDATE_PHOTO_READ_URI = Pattern.compile("^/api/v1/candidates/\\d+/photo(?:/thumbnail)?$");
     private static final Pattern IMPORT_ERRORS_URI = Pattern.compile("^/api/v1/candidates/imports/\\d+/errors$");
     private static final String IMPORT_UPLOAD_URI = "/api/v1/candidates/imports";
     private static final Set<String> LIST_QUERY_PARAMS = Set.of("q", "filterBy", "page", "size", "cursor", "sortBy", "sortDir");
@@ -44,17 +46,20 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
     private final HandlerExceptionResolver exceptionResolver;
     private final long maxBodyBytes;
     private final long maxImportBytes;
+    private final long maxPhotoBytes;
     private final int maxQueryLength;
 
     public RequestSecurityFilter(
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver,
             @Value("${app.security.request.max-body-bytes:65536}") long maxBodyBytes,
             @Value("${app.import.max-file-bytes:10485760}") long maxImportFileBytes,
+            @Value("${app.photo.max-bytes:2097152}") long maxPhotoFileBytes,
             @Value("${app.security.request.max-query-length:2048}") int maxQueryLength
     ) {
         this.exceptionResolver = exceptionResolver;
         this.maxBodyBytes = maxBodyBytes;
         this.maxImportBytes = maxImportFileBytes + MULTIPART_FRAMING_OVERHEAD_BYTES;
+        this.maxPhotoBytes = maxPhotoFileBytes + MULTIPART_FRAMING_OVERHEAD_BYTES;
         this.maxQueryLength = maxQueryLength;
     }
 
@@ -95,11 +100,16 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
             }
 
             boolean isCsvImportUpload = "POST".equals(request.getMethod()) && IMPORT_UPLOAD_URI.equals(uri);
-            long allowedMaxBody = isCsvImportUpload ? maxImportBytes : maxBodyBytes;
+            boolean isPhotoUpload = "PUT".equals(request.getMethod()) && CANDIDATE_PHOTO_URI.matcher(uri).matches();
+            long allowedMaxBody = isCsvImportUpload ? maxImportBytes
+                    : isPhotoUpload ? maxPhotoBytes
+                    : maxBodyBytes;
             long contentLength = request.getContentLengthLong();
             if (contentLength > allowedMaxBody) {
                 reject(request, response, HttpStatus.PAYLOAD_TOO_LARGE, "Payload Too Large",
-                        "Request body exceeds maximum allowed size of " + allowedMaxBody + " bytes.");
+                        isPhotoUpload
+                                ? "Profile photo exceeds the maximum allowed upload size."
+                                : "Request body exceeds maximum allowed size of " + allowedMaxBody + " bytes.");
                 return;
             }
 
@@ -110,6 +120,17 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
                     if (!lowerContentType.startsWith(MediaType.MULTIPART_FORM_DATA_VALUE)) {
                         reject(request, response, HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type",
                                 "Content-Type must be multipart/form-data for CSV imports.");
+                        return;
+                    }
+                } else if (isPhotoUpload) {
+                    if (!lowerContentType.startsWith(MediaType.MULTIPART_FORM_DATA_VALUE)) {
+                        reject(request, response, HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type",
+                                "Content-Type must be multipart/form-data for profile photo uploads.");
+                        return;
+                    }
+                    if (!lowerContentType.contains("boundary=")) {
+                        reject(request, response, HttpStatus.BAD_REQUEST, "Malformed Multipart Request",
+                                "multipart/form-data Content-Type must include a boundary parameter.");
                         return;
                     }
                 } else if (!lowerContentType.startsWith(MediaType.APPLICATION_JSON_VALUE)) {
@@ -132,6 +153,9 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
         if (uri != null && uri.startsWith("/api/")) {
             response.setHeader("Cache-Control", "no-store");
             response.setHeader("Pragma", "no-cache");
+            if ("GET".equals(request.getMethod()) && CANDIDATE_PHOTO_READ_URI.matcher(uri).matches()) {
+                response.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+            }
         }
     }
 

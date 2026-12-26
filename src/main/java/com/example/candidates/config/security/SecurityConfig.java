@@ -21,6 +21,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.web.multipart.MultipartResolver;
+import org.springframework.web.multipart.support.StandardServletMultipartResolver;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
@@ -43,8 +46,14 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
-            JwtAuthenticationConverter jwtAuthenticationConverter
+            JwtAuthenticationConverter jwtAuthenticationConverter,
+            PhotoSecurityValidator photoValidator
     ) throws Exception {
+        MultipartResolver multipartResolver = new StandardServletMultipartResolver();
+        PhotoUploadSecurityFilter photoUploadSecurityFilter = new PhotoUploadSecurityFilter(
+                photoValidator, multipartResolver, exceptionResolver
+        );
+
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -65,9 +74,12 @@ public class SecurityConfig {
                                 "/v3/api-docs/**",
                                 "/error"
                         ).permitAll()
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/candidates/*/photo").hasAnyRole("HR", "ADMIN", "RECRUITER")
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/candidates/*/photo").hasAnyRole("HR", "ADMIN", "RECRUITER")
                         .requestMatchers("/api/v1/**").authenticated()
                         .anyRequest().authenticated()
                 )
+                .addFilterAfter(photoUploadSecurityFilter, AuthorizationFilter.class)
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
                         .authenticationEntryPoint((req, res, authEx) ->

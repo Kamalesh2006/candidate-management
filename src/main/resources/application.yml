@@ -150,6 +150,12 @@ app:
     jwt:
       issuer: ${JWT_ISSUER:candidate-management}
       expiration: ${JWT_EXPIRATION:1h}
+  photo:
+    max-bytes: ${PHOTO_MAX_BYTES:2097152}
+    thumbnail:
+      max-dimension: ${PHOTO_THUMBNAIL_MAX_DIMENSION:128}
+      max-source-dimension: ${PHOTO_MAX_SOURCE_DIMENSION:4096}
+      jpeg-quality: ${PHOTO_THUMBNAIL_JPEG_QUALITY:0.82}
   import:
     enabled: ${IMPORT_ENABLED:true}
     max-file-bytes: ${IMPORT_MAX_FILE_BYTES:10485760}
