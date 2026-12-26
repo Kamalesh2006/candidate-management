@@ -389,11 +389,31 @@
     var node = document.createElement('div');
     node.className = 'app-toast fs-12px fw-600' +
       (type === 'success' ? ' app-toast-success' : type === 'error' ? ' app-toast-error' : '');
+    if (type === 'error') {
+      node.setAttribute('role', 'alert');
+    }
     node.textContent = message;
     container.appendChild(node);
+
+    // Re-promote popover to the top layer so toasts appear above open <dialog>.showModal() overlays.
+    if (typeof container.showPopover === 'function') {
+      try {
+        if (container.matches(':popover-open')) {
+          container.hidePopover();
+        }
+        container.showPopover();
+      } catch (e) {}
+    }
+
+    var ttl = type === 'error' ? 5000 : 3500;
     setTimeout(function () {
       if (node.parentNode) node.parentNode.removeChild(node);
-    }, 3500);
+      if (container.children.length === 0 && typeof container.hidePopover === 'function') {
+        try {
+          if (container.matches(':popover-open')) container.hidePopover();
+        } catch (e) {}
+      }
+    }, ttl);
   }
 
   function formatApiError(data, fallback) {
@@ -636,13 +656,23 @@
         bannerEl.textContent = err.message || 'Validation failed.';
         bannerEl.hidden = false;
       }
+      if (bannerEl && !bannerEl.hidden && !firstInvalid && typeof bannerEl.scrollIntoView === 'function') {
+        bannerEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      var toastSummary = (unmapped.length > 0 ? unmapped.join(' · ') : (err && err.message ? err.message : 'Validation failed.'));
+      showToast(toastSummary, 'error');
       return;
     }
 
+    var msg = err && err.message ? err.message : 'Request failed.';
     if (bannerEl) {
-      bannerEl.textContent = err && err.message ? err.message : 'Request failed.';
+      bannerEl.textContent = msg;
       bannerEl.hidden = false;
+      if (typeof bannerEl.scrollIntoView === 'function') {
+        bannerEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     }
+    showToast(msg, 'error');
   }
 
   function wireFieldErrorClear(form) {

@@ -868,6 +868,15 @@ dialog::backdrop {
   transition: width 200ms ease-out;
 }
 
+.app-toast-layer {
+  inset: auto 24px 24px auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
 .app-toast {
   max-width: 420px;
   border: 1px solid var(--color-outline-variant);
