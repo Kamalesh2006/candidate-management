@@ -19,6 +19,10 @@
     departments: [],
     page: 0,
     size: 20,
+    sortBy: 'updatedAt',
+    sortDir: 'desc',
+    advancedFilters: [],
+    skillsCatalog: [],
     totalPages: 0,
     totalElements: 0,
     candidates: [],
@@ -247,6 +251,7 @@
 
     var noticeTitle = el('access-notice-title');
     var noticeBody = el('access-notice-body');
+    populateAdvancedFilterFields();
     if (isHrOrAdmin()) {
       noticeTitle.textContent = roleLabel + ' access active';
       noticeBody.textContent = 'You can edit profiles, skills, compensation, full whereabouts, transfers, and archive/restore records.';
@@ -288,8 +293,124 @@
     if (prevFilter) filterSel.value = prevFilter;
   }
 
-  /* ---------------- CANDIDATE DIRECTORY ---------------- */
-  function buildListQueryUrl() {
+  /* ---------------- ADVANCED FILTERS & SORT ---------------- */
+  var FILTER_FIELDS = [
+    { value: 'skills', label: 'Skill', type: 'string', placeholder: 'e.g. Java or Java,Spring Boot' },
+    { value: 'previousDepartment', label: 'Previous department', type: 'string', placeholder: 'e.g. PLATFORM' },
+    { value: 'currentDepartment', label: 'Current department', type: 'string', placeholder: 'e.g. ENG' },
+    { value: 'yearsExperience', label: 'Years experience', type: 'number', placeholder: 'e.g. 5' },
+    { value: 'workMode', label: 'Work mode', type: 'string', placeholder: 'ONSITE, HYBRID, REMOTE' },
+    { value: 'city', label: 'City / location', type: 'string', placeholder: 'e.g. Bengaluru' },
+    { value: 'country', label: 'Country', type: 'string', placeholder: 'e.g. India' },
+    { value: 'currentTitle', label: 'Designation / title', type: 'string', placeholder: 'e.g. Senior Java Engineer' },
+    { value: 'currentCompany', label: 'Company', type: 'string', placeholder: 'e.g. FinCore Labs' },
+    { value: 'firstName', label: 'First name', type: 'string', placeholder: 'e.g. Ananya' },
+    { value: 'lastName', label: 'Last name', type: 'string', placeholder: 'e.g. Rao' },
+    { value: 'email', label: 'Email', type: 'string', placeholder: 'e.g. example.com' },
+    { value: 'phone', label: 'Phone', type: 'string', placeholder: 'e.g. +91' },
+    { value: 'notes', label: 'Notes', type: 'string', placeholder: 'e.g. microservices' },
+    { value: 'status', label: 'Status', type: 'string', placeholder: 'NEW, SCREENING, INTERVIEW...' },
+    { value: 'id', label: 'Candidate ID', type: 'number', placeholder: 'e.g. 1' },
+    { value: 'expectedSalary', label: 'Expected salary (HR/Admin)', type: 'number', hrOnly: true, placeholder: 'e.g. 2000000' },
+    { value: 'currentSalary', label: 'Current salary (HR/Admin)', type: 'number', hrOnly: true, placeholder: 'e.g. 1500000' },
+    { value: 'addressLine', label: 'Address line (HR/Admin)', type: 'string', hrOnly: true, placeholder: 'e.g. MG Road' },
+    { value: 'postalCode', label: 'Postal code (HR/Admin)', type: 'string', hrOnly: true, placeholder: 'e.g. 560001' }
+  ];
+
+  function populateAdvancedFilterFields() {
+    var sel = el('adv-field');
+    if (!sel) return;
+    var prev = sel.value;
+    sel.innerHTML = '';
+    FILTER_FIELDS.forEach(function (f) {
+      if (f.hrOnly && !isHrOrAdmin()) return;
+      sel.insertAdjacentHTML('beforeend', '<option value="' + escapeHtml(f.value) + '">' + escapeHtml(f.label) + '</option>');
+    });
+    if (prev && Array.from(sel.options).some(function (o) { return o.value === prev; })) {
+      sel.value = prev;
+    }
+    updateAdvPlaceholder();
+  }
+
+  function updateAdvPlaceholder() {
+    var sel = el('adv-field');
+    var input = el('adv-value');
+    if (!sel || !input) return;
+    var meta = FILTER_FIELDS.find(function (f) { return f.value === sel.value; });
+    input.placeholder = meta ? meta.placeholder : 'Value';
+    if (sel.value === 'skills') {
+      input.setAttribute('list', 'skills-datalist');
+    } else {
+      input.removeAttribute('list');
+    }
+  }
+
+  async function loadSkillsCatalog() {
+    try {
+      state.skillsCatalog = await apiFetch('/api/v1/skills');
+      var dl = el('skills-datalist');
+      if (dl && Array.isArray(state.skillsCatalog)) {
+        dl.innerHTML = state.skillsCatalog.map(function (s) {
+          return '<option value="' + escapeHtml(s) + '"></option>';
+        }).join('');
+      }
+    } catch (e) {}
+  }
+
+  function coerceFilterValue(field, op, raw) {
+    var meta = FILTER_FIELDS.find(function (f) { return f.value === field; });
+    var isNum = meta && meta.type === 'number';
+    if (op === 'in') {
+      return raw.split(',').map(function (s) { return s.trim(); }).filter(Boolean).map(function (v) {
+        return isNum && !isNaN(Number(v)) ? Number(v) : v;
+      });
+    }
+    if (isNum && !isNaN(Number(raw))) return Number(raw);
+    if (field === 'archived') return raw.toLowerCase() === 'true';
+    return raw;
+  }
+
+  function renderFilterChips() {
+    var wrap = el('active-filter-chips');
+    var badge = el('active-filter-count');
+    if (badge) {
+      badge.textContent = String(state.advancedFilters.length);
+      badge.hidden = state.advancedFilters.length === 0;
+    }
+    if (!wrap) return;
+    if (state.advancedFilters.length === 0) {
+      wrap.innerHTML = '<span class="fs-12px text-muted">No extra filters applied.</span>';
+      return;
+    }
+    wrap.innerHTML = state.advancedFilters.map(function (f, idx) {
+      var meta = FILTER_FIELDS.find(function (m) { return m.value === f.filterBy; });
+      var label = meta ? meta.label : f.filterBy;
+      var valText = Array.isArray(f.value) ? f.value.join(', ') : String(f.value);
+      return '<span class="app-badge bg-secondary-container text-on-secondary-container">' +
+        escapeHtml(label + ' ' + f.operation + ' ' + valText) +
+        ' <button type="button" data-remove-filter="' + idx + '" aria-label="Remove filter" class="border-0 bg-transparent p-0 text-on-secondary-container fw-700 cursor-pointer">×</button>' +
+      '</span>';
+    }).join('');
+  }
+
+  function syncSortUi() {
+    el('sort-by-select').value = state.sortBy;
+    el('sort-dir-label').textContent = state.sortDir === 'asc' ? 'Asc' : 'Desc';
+    el('sort-dir-icon').textContent = state.sortDir === 'asc' ? 'arrow_upward' : 'arrow_downward';
+    document.querySelectorAll('.app-sort-btn').forEach(function (btn) {
+      var field = btn.getAttribute('data-sort');
+      var ind = btn.querySelector('.sort-indicator');
+      if (field === state.sortBy) {
+        btn.classList.add('is-sorted');
+        if (ind) ind.textContent = state.sortDir === 'asc' ? '↑' : '↓';
+      } else {
+        btn.classList.remove('is-sorted');
+        if (ind) ind.textContent = '';
+      }
+    });
+  }
+
+  function buildFilterParams() {
     var params = new URLSearchParams();
     var q = el('search-input').value.trim();
     var dept = el('dept-filter').value;
@@ -301,12 +422,19 @@
     if (dept) filters.push({ filterBy: 'department', operation: '=', value: dept });
     if (status) filters.push({ filterBy: 'status', operation: '=', value: status });
     if (archivedMode === 'archived') filters.push({ filterBy: 'archived', operation: '=', value: true });
+    state.advancedFilters.forEach(function (f) { filters.push(f); });
     if (filters.length > 0) params.set('filterBy', JSON.stringify(filters));
 
+    params.set('sortBy', state.sortBy);
+    params.set('sortDir', state.sortDir);
+    return params;
+  }
+
+  /* ---------------- CANDIDATE DIRECTORY ---------------- */
+  function buildListQueryUrl() {
+    var params = buildFilterParams();
     params.set('page', String(state.page));
     params.set('size', String(state.size));
-    params.set('sortBy', 'updatedAt');
-    params.set('sortDir', 'desc');
     return '/api/v1/candidates?' + params.toString();
   }
 
@@ -801,7 +929,7 @@
         state.roles = Array.isArray(res.roles) ? res.roles : [];
         saveSession();
         showDirectoryView();
-        await Promise.all([loadDepartments(), loadCandidates()]);
+        await Promise.all([loadDepartments(), loadSkillsCatalog(), loadCandidates()]);
       } catch (err) {
         el('login-error-text').textContent = err.message || 'Invalid credentials.';
         errBox.hidden = false;
@@ -843,6 +971,83 @@
     el('dept-filter').addEventListener('change', function () { state.page = 0; loadCandidates(); });
     el('status-filter').addEventListener('change', function () { state.page = 0; loadCandidates(); });
     el('archive-filter').addEventListener('change', function () { state.page = 0; loadCandidates(); });
+    el('sort-by-select').addEventListener('change', function () {
+      state.sortBy = el('sort-by-select').value;
+      state.page = 0;
+      syncSortUi();
+      loadCandidates();
+    });
+    el('sort-dir-btn').addEventListener('click', function () {
+      state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+      state.page = 0;
+      syncSortUi();
+      loadCandidates();
+    });
+    document.querySelectorAll('.app-sort-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var field = btn.getAttribute('data-sort');
+        if (state.sortBy === field) {
+          state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          state.sortBy = field;
+          state.sortDir = (field === 'updatedAt' || field === 'createdAt' || field === 'yearsExperience') ? 'desc' : 'asc';
+        }
+        state.page = 0;
+        syncSortUi();
+        loadCandidates();
+      });
+    });
+    el('toggle-filters-btn').addEventListener('click', function () {
+      el('advanced-filters-panel').hidden = !el('advanced-filters-panel').hidden;
+    });
+    el('adv-field').addEventListener('change', updateAdvPlaceholder);
+    el('add-filter-btn').addEventListener('click', function () {
+      var field = el('adv-field').value;
+      var op = el('adv-op').value;
+      var raw = el('adv-value').value.trim();
+      if (!raw) {
+        showToast('Enter a value for the filter.', 'error');
+        return;
+      }
+      var value = coerceFilterValue(field, op, raw);
+      if (op === 'in' && (!Array.isArray(value) || value.length === 0)) {
+        showToast('Enter one or more comma-separated values.', 'error');
+        return;
+      }
+      state.advancedFilters.push({ filterBy: field, operation: op, value: value });
+      el('adv-value').value = '';
+      state.page = 0;
+      renderFilterChips();
+      loadCandidates();
+    });
+    el('adv-value').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        el('add-filter-btn').click();
+      }
+    });
+    el('active-filter-chips').addEventListener('click', function (e) {
+      var rm = e.target.closest('button[data-remove-filter]');
+      if (!rm) return;
+      var idx = Number(rm.getAttribute('data-remove-filter'));
+      state.advancedFilters.splice(idx, 1);
+      state.page = 0;
+      renderFilterChips();
+      loadCandidates();
+    });
+    el('clear-filters-btn').addEventListener('click', function () {
+      el('search-input').value = '';
+      el('dept-filter').value = '';
+      el('status-filter').value = '';
+      el('archive-filter').value = 'active';
+      state.advancedFilters = [];
+      state.sortBy = 'updatedAt';
+      state.sortDir = 'desc';
+      state.page = 0;
+      renderFilterChips();
+      syncSortUi();
+      loadCandidates();
+    });
     el('page-size-select').addEventListener('change', function () {
       state.size = Number(el('page-size-select').value) || 20;
       state.page = 0;
@@ -1050,54 +1255,64 @@
       }
     });
 
-    // CSV export
-    el('export-csv-btn').addEventListener('click', async function () {
-      var btn = el('export-csv-btn');
-      btn.disabled = true;
-      try {
-        var params = new URLSearchParams();
-        var q = el('search-input').value.trim();
-        var dept = el('dept-filter').value;
-        var status = el('status-filter').value;
-        var archivedMode = el('archive-filter').value;
-        if (q) params.set('q', q);
-        var filters = [];
-        if (dept) filters.push({ filterBy: 'department', operation: '=', value: dept });
-        if (status) filters.push({ filterBy: 'status', operation: '=', value: status });
-        if (archivedMode === 'archived') filters.push({ filterBy: 'archived', operation: '=', value: true });
-        if (filters.length > 0) params.set('filterBy', JSON.stringify(filters));
-        params.set('sortBy', 'updatedAt');
-        params.set('sortDir', 'desc');
+    // CSV export (shows confirmation alert before downloading)
+    el('export-csv-btn').addEventListener('click', function () {
+      var q = el('search-input').value.trim();
+      var dept = el('dept-filter').value;
+      var status = el('status-filter').value;
+      var archivedMode = el('archive-filter').value;
 
-        var res = await fetch('/api/v1/candidates/export?' + params.toString(), {
-          headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
-        });
-        if (res.status === 401) {
-          clearSession();
-          showLoginView('Your session expired. Please sign in again.');
-          return;
+      var scopeParts = [];
+      if (q) scopeParts.push('search "' + q + '"');
+      if (dept) scopeParts.push('department ' + dept);
+      if (status) scopeParts.push('status ' + (STATUS_LABELS[status] || status));
+      if (archivedMode === 'archived') scopeParts.push('archived only');
+      if (state.advancedFilters.length > 0) scopeParts.push(state.advancedFilters.length + ' extra filter(s)');
+      var scopeText = scopeParts.length
+        ? 'matching ' + scopeParts.join(', ')
+        : 'all active candidates';
+      var countText = state.totalElements + (state.totalElements === 1 ? ' record' : ' records');
+
+      openConfirm(
+        'Export candidates as CSV?',
+        'This will download ' + countText + ' (' + scopeText + ') as a UTF-8 CSV file. The exported file may contain candidate contact details.',
+        'Download CSV',
+        false,
+        async function () {
+          var btn = el('export-csv-btn');
+          btn.disabled = true;
+          try {
+            var params = buildFilterParams();
+
+            var res = await fetch('/api/v1/candidates/export?' + params.toString(), {
+              headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
+            });
+            if (res.status === 401) {
+              clearSession();
+              showLoginView('Your session expired. Please sign in again.');
+              return;
+            }
+            if (!res.ok) {
+              var errText = await res.text();
+              var errData = null;
+              try { errData = JSON.parse(errText); } catch (e) {}
+              throw new Error(formatApiError(errData, 'Export failed (' + res.status + ')'));
+            }
+            var blob = await res.blob();
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = 'candidates-' + new Date().toISOString().slice(0, 10) + '.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('Candidates exported to CSV.', 'success');
+          } finally {
+            btn.disabled = false;
+          }
         }
-        if (!res.ok) {
-          var errText = await res.text();
-          var errData = null;
-          try { errData = JSON.parse(errText); } catch (e) {}
-          throw new Error(formatApiError(errData, 'Export failed (' + res.status + ')'));
-        }
-        var blob = await res.blob();
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = url;
-        a.download = 'candidates-' + new Date().toISOString().slice(0, 10) + '.csv';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        showToast('Candidates exported to CSV.', 'success');
-      } catch (err) {
-        showToast(err.message, 'error');
-      } finally {
-        btn.disabled = false;
-      }
+      );
     });
 
     // CSV modal
@@ -1155,9 +1370,11 @@
 
   /* ---------------- BOOT ---------------- */
   bindEvents();
+  renderFilterChips();
+  syncSortUi();
   if (restoreSession()) {
     showDirectoryView();
-    Promise.all([loadDepartments(), loadCandidates()]);
+    Promise.all([loadDepartments(), loadSkillsCatalog(), loadCandidates()]);
   } else {
     showLoginView();
   }

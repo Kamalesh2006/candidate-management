@@ -46,8 +46,13 @@ try {
   assert((await page.locator('#download-sample-csv-btn').count()) === 0, 'Download sample CSV button removed');
   await page.click('#csv-modal [data-close-dialog="csv-modal"]');
 
-  // 3. Export CSV button visible for admin
+  // 3. Export CSV button shows confirmation alert before download
   assert(await page.locator('#export-csv-btn').isVisible(), 'Export CSV button visible for ADMIN');
+  await page.click('#export-csv-btn');
+  await page.waitForSelector('#confirm-modal[open]');
+  const exportTitle = await page.locator('#confirm-modal-title').textContent();
+  assert(exportTitle && exportTitle.includes('Export candidates'), 'Export confirmation alert shown');
+  await page.click('#confirm-modal [data-close-dialog="confirm-modal"]');
 
   // 4. Add candidate drawer defaults yearsExperience to 0
   await page.click('#open-add-btn');
