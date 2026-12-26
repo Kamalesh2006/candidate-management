@@ -14,6 +14,7 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
 import org.springframework.web.multipart.MultipartResolver;
 import org.springframework.web.servlet.HandlerExceptionResolver;
+import org.springframework.web.util.WebUtils;
 
 import java.io.IOException;
 import java.util.Set;
@@ -65,7 +66,8 @@ public class PhotoUploadSecurityFilter extends OncePerRequestFilter {
         MultipartHttpServletRequest multipartRequest = null;
 
         try {
-            if (request instanceof MultipartHttpServletRequest existing) {
+            MultipartHttpServletRequest existing = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
+            if (existing != null) {
                 multipartRequest = existing;
             } else {
                 if (!multipartResolver.isMultipart(request)) {
