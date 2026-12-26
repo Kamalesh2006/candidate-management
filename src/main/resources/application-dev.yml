@@ -29,6 +29,8 @@ management:
       show-details: when-authorized
 
 logging:
+  file:
+    path: ${LOG_PATH:logs}
   level:
     root: INFO
     com.example.candidates: ${LOG_LEVEL:DEBUG}

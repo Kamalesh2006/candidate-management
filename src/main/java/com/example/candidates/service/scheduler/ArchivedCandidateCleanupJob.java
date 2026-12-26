@@ -2,6 +2,7 @@ package com.example.candidates.service.scheduler;
 
 import com.example.candidates.config.cache.RedisCacheConfig;
 import com.example.candidates.repository.candidate.CandidateRepository;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,6 +84,7 @@ public class ArchivedCandidateCleanupJob {
      * Override via CLEANUP_CRON (e.g. "0 0 2 1 * *" for monthly on the 1st at 02:00 UTC).
      */
     @Scheduled(cron = "${app.cleanup.cron:0 0 2 * * SUN}", zone = "UTC")
+    @SchedulerLock(name = "archivedCandidateCleanup", lockAtMostFor = "PT30M", lockAtLeastFor = "PT1M")
     public void runScheduledPurge() {
         purgeExpiredArchivedCandidates();
     }

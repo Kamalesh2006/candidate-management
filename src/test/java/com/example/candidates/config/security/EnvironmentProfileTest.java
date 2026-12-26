@@ -31,9 +31,12 @@ class EnvironmentProfileTest {
         assertThat(prod.getProperty("springdoc.swagger-ui.enabled")).isEqualTo("false");
         assertThat(prod.getProperty("springdoc.api-docs.enabled")).isEqualTo("false");
 
-        // Logging verbosity
+        // Logging verbosity & stdout structured JSON in PROD (no local file path)
         assertThat(dev.getProperty("logging.level.com.example.candidates")).contains("DEBUG");
+        assertThat(dev.getProperty("logging.file.path")).isNotNull();
         assertThat(prod.getProperty("logging.level.com.example.candidates")).contains("INFO");
+        assertThat(prod.getProperty("logging.file.path")).isNull();
+        assertThat(prod.getProperty("logging.structured.format.console")).isEqualTo("logstash");
 
         // Prod enforces SSL and larger connection pool
         assertThat(prod.getProperty("spring.datasource.url")).contains("requireSSL=${DB_REQUIRE_SSL:true}");

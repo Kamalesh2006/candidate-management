@@ -31,6 +31,9 @@ management:
       show-details: never
 
 logging:
+  structured:
+    format:
+      console: logstash
   level:
     root: WARN
     com.example.candidates: ${LOG_LEVEL:INFO}

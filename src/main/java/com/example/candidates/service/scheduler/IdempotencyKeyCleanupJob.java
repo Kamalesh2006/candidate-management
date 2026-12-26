@@ -1,6 +1,7 @@
 package com.example.candidates.service.scheduler;
 
 import com.example.candidates.repository.idempotency.IdempotencyKeyRepository;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +55,7 @@ public class IdempotencyKeyCleanupJob {
     }
 
     @Scheduled(cron = "${app.idempotency.cleanup-cron:0 15 * * * *}", zone = "UTC")
+    @SchedulerLock(name = "idempotencyKeyCleanup", lockAtMostFor = "PT10M", lockAtLeastFor = "PT30S")
     public void runScheduledPurge() {
         purgeExpiredKeys();
     }

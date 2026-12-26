@@ -79,6 +79,10 @@ public class OutboxEvent {
         this.createdAt = now;
     }
 
+    public void leaseUntil(Instant leaseExpiry) {
+        this.nextAttemptAt = leaseExpiry;
+    }
+
     public void markPublished(Instant now) {
         this.status = OutboxStatus.PUBLISHED;
         this.publishedAt = now;

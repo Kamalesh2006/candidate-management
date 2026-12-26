@@ -12,7 +12,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -24,10 +23,15 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Relays pending {@code outbox_events} rows to Kafka in bounded batches.
- * Uses {@code candidateId} as the Kafka message key to preserve per-candidate ordering,
- * applies exponential backoff on transient broker errors, and marks poison rows {@code FAILED}
- * after {@code maxAttempts}.
+ * Multi-pod safe outbox relay to Kafka.
+ *
+ * <p>Claims pending rows using {@code FOR UPDATE SKIP LOCKED} and bumps {@code next_attempt_at}
+ * by a short lease inside a tiny transaction so:
+ * <ul>
+ *   <li>Multiple pods never contend on or double-publish the same outbox row.</li>
+ *   <li>DB connections are released immediately before waiting on Kafka network acks.</li>
+ *   <li>If a pod crashes mid-publish, the lease expires and another pod safely retries.</li>
+ * </ul>
  */
 @Service
 @ConditionalOnProperty(name = "app.kafka.enabled", havingValue = "true")
@@ -45,6 +49,7 @@ public class OutboxPublisherJob {
     private final int batchSize;
     private final int maxAttempts;
     private final long sendTimeoutSeconds;
+    private final Duration leaseDuration;
 
     public OutboxPublisherJob(
             OutboxEventRepository outboxEventRepository,
@@ -53,7 +58,8 @@ public class OutboxPublisherJob {
             @Value("${app.kafka.topics.candidate-events:" + KafkaTopicConfig.DEFAULT_CANDIDATE_EVENTS_TOPIC + "}") String candidateEventsTopic,
             @Value("${app.kafka.outbox.batch-size:50}") int batchSize,
             @Value("${app.kafka.outbox.max-attempts:5}") int maxAttempts,
-            @Value("${app.kafka.outbox.send-timeout-seconds:5}") long sendTimeoutSeconds
+            @Value("${app.kafka.outbox.send-timeout-seconds:5}") long sendTimeoutSeconds,
+            @Value("${app.kafka.outbox.lease-duration:30s}") Duration leaseDuration
     ) {
         this.outboxEventRepository = outboxEventRepository;
         this.kafkaTemplate = kafkaTemplate;
@@ -62,6 +68,7 @@ public class OutboxPublisherJob {
         this.batchSize = batchSize;
         this.maxAttempts = maxAttempts;
         this.sendTimeoutSeconds = sendTimeoutSeconds;
+        this.leaseDuration = leaseDuration;
     }
 
     @Scheduled(fixedDelayString = "${app.kafka.outbox.poll-delay-ms:1000}")
@@ -70,55 +77,64 @@ public class OutboxPublisherJob {
     }
 
     public int publishPendingEvents() {
-        Instant now = Instant.now();
-        List<Long> readyIds = transactionTemplate.execute(status ->
-                outboxEventRepository.findReadyEvents(OutboxStatus.PENDING, now, PageRequest.of(0, batchSize))
-                        .stream()
-                        .map(OutboxEvent::getId)
-                        .toList()
-        );
-        if (readyIds == null || readyIds.isEmpty()) {
+        List<ClaimedOutboxEvent> claimed = claimBatch();
+        if (claimed.isEmpty()) {
             return 0;
         }
 
         int published = 0;
-        for (Long id : readyIds) {
-            if (publishSingle(id)) {
+        for (ClaimedOutboxEvent item : claimed) {
+            if (publishSingle(item)) {
                 published++;
             }
         }
         return published;
     }
 
-    private boolean publishSingle(Long outboxId) {
-        OutboxEvent snapshot = transactionTemplate.execute(status ->
-                outboxEventRepository.findById(outboxId).orElse(null)
-        );
-        if (snapshot == null || snapshot.getStatus() != OutboxStatus.PENDING) {
-            return false;
-        }
+    /**
+     * Short transaction: locks ready rows with {@code SKIP LOCKED} and leases them by advancing
+     * {@code next_attempt_at}, releasing the DB connection before Kafka I/O begins.
+     */
+    List<ClaimedOutboxEvent> claimBatch() {
+        Instant now = Instant.now();
+        Instant leaseExpiry = now.plus(leaseDuration);
+        List<ClaimedOutboxEvent> claimed = transactionTemplate.execute(status -> {
+            List<OutboxEvent> rows = outboxEventRepository.findReadyEventsForUpdateSkipLocked(now, batchSize);
+            for (OutboxEvent row : rows) {
+                row.leaseUntil(leaseExpiry);
+            }
+            outboxEventRepository.saveAll(rows);
+            return rows.stream()
+                    .map(r -> new ClaimedOutboxEvent(r.getId(), r.getEventId(), r.getEventType(), r.getAggregateId(), r.getPayload()))
+                    .toList();
+        });
+        return claimed != null ? claimed : List.of();
+    }
 
+    private boolean publishSingle(ClaimedOutboxEvent item) {
         try {
-            CandidateLifecycleEvent event = EVENT_MAPPER.readValue(snapshot.getPayload(), CandidateLifecycleEvent.class);
+            CandidateLifecycleEvent event = EVENT_MAPPER.readValue(item.payload(), CandidateLifecycleEvent.class);
             String partitionKey = String.valueOf(event.candidateId());
             kafkaTemplate.send(candidateEventsTopic, partitionKey, event)
                     .get(sendTimeoutSeconds, TimeUnit.SECONDS);
 
             transactionTemplate.executeWithoutResult(status ->
-                    outboxEventRepository.findById(outboxId).ifPresent(row -> {
-                        row.markPublished(Instant.now());
-                        outboxEventRepository.save(row);
+                    outboxEventRepository.findById(item.id()).ifPresent(row -> {
+                        if (row.getStatus() == OutboxStatus.PENDING) {
+                            row.markPublished(Instant.now());
+                            outboxEventRepository.save(row);
+                        }
                     })
             );
             log.debug("OUTBOX_PUBLISHED eventId={} type={} candidateId={}",
-                    snapshot.getEventId(), snapshot.getEventType(), snapshot.getAggregateId());
+                    item.eventId(), item.eventType(), item.aggregateId());
             return true;
         } catch (Exception ex) {
             if (ex instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             transactionTemplate.executeWithoutResult(status ->
-                    outboxEventRepository.findById(outboxId).ifPresent(row -> {
+                    outboxEventRepository.findById(item.id()).ifPresent(row -> {
                         int nextAttemptNum = row.getAttemptCount() + 1;
                         long backoffSeconds = Math.min(60L, 1L << Math.min(nextAttemptNum, 6));
                         row.recordFailure(ex.getClass().getSimpleName() + ": " + ex.getMessage(),
@@ -127,9 +143,12 @@ public class OutboxPublisherJob {
                     })
             );
             log.warn("OUTBOX_PUBLISH_FAILED eventId={} type={} candidateId={} reason={}",
-                    snapshot.getEventId(), snapshot.getEventType(), snapshot.getAggregateId(),
+                    item.eventId(), item.eventType(), item.aggregateId(),
                     ex.getClass().getSimpleName());
             return false;
         }
+    }
+
+    record ClaimedOutboxEvent(Long id, String eventId, String eventType, Long aggregateId, String payload) {
     }
 }

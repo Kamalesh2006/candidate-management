@@ -98,8 +98,6 @@ management:
       enabled: ${app.elasticsearch.enabled:false}
 
 logging:
-  file:
-    path: ${LOG_PATH:logs}
   aop:
     slow-threshold-ms: ${LOG_SLOW_THRESHOLD_MS:500}
   level:
@@ -131,6 +129,7 @@ app:
       batch-size: ${KAFKA_OUTBOX_BATCH_SIZE:50}
       max-attempts: ${KAFKA_OUTBOX_MAX_ATTEMPTS:5}
       send-timeout-seconds: ${KAFKA_OUTBOX_SEND_TIMEOUT_SECONDS:5}
+      lease-duration: ${KAFKA_OUTBOX_LEASE_DURATION:30s}
     consumer:
       retry-backoff-ms: ${KAFKA_CONSUMER_RETRY_BACKOFF_MS:500}
       max-retries: ${KAFKA_CONSUMER_MAX_RETRIES:2}
