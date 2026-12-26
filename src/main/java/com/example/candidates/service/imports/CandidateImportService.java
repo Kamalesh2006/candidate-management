@@ -6,6 +6,7 @@ import com.example.candidates.domain.imports.ImportJobStatus;
 import com.example.candidates.dto.common.PageResponse;
 import com.example.candidates.dto.imports.ImportJobErrorResponse;
 import com.example.candidates.dto.imports.ImportJobResponse;
+import com.example.candidates.exception.domain.DuplicateResourceException;
 import com.example.candidates.exception.domain.InvalidRequestException;
 import com.example.candidates.exception.domain.ResourceNotFoundException;
 import com.example.candidates.repository.imports.ImportJobErrorRepository;
@@ -101,13 +102,17 @@ public class CandidateImportService {
         String fileHash = sha256Hex(bytes);
         Instant now = Instant.now();
 
-        // Deduplicate accidental double-uploads of the exact same CSV within 24 hours.
+        // Reject duplicate uploads of the exact same CSV within 24 hours instead of silently reporting success.
         Optional<ImportJob> existing = importJobRepository
                 .findFirstByCreatedByAndFileHashAndStatusInAndCreatedAtAfterOrderByIdDesc(
                         actor, fileHash, DEDUP_STATUSES, now.minus(DEDUP_WINDOW)
                 );
         if (existing.isPresent()) {
-            return ImportJobResponse.from(existing.get());
+            ImportJob prev = existing.get();
+            throw new DuplicateResourceException(
+                    "This exact CSV file was already uploaded in import job #" + prev.getId()
+                            + " (status: " + prev.getStatus() + ")."
+            );
         }
 
         ImportJob job = importJobRepository.save(new ImportJob(

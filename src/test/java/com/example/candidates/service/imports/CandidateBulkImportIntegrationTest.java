@@ -83,10 +83,11 @@ class CandidateBulkImportIntegrationTest {
 
         long jobId = objectMapper.readTree(submitted.getResponse().getContentAsString()).get("id").asLong();
 
-        // Duplicate upload of identical CSV within 24h returns the same job ID.
+        // Duplicate upload of identical CSV within 24h is rejected with 409 Conflict.
         mockMvc.perform(multipart("/api/v1/candidates/imports").file(file))
-                .andExpect(status().isAccepted())
-                .andExpect(jsonPath("$.id").value(jobId));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(409))
+                .andExpect(jsonPath("$.reason").value(org.hamcrest.Matchers.containsString("job #" + jobId)));
 
         long outboxBefore = outboxEventRepository.count();
 
