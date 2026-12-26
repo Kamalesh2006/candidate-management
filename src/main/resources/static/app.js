@@ -637,15 +637,19 @@
       resumeLink.hidden = true;
     }
 
+    var editable = canWriteCandidate() && !c.archived;
     var skills = Array.isArray(c.skills) ? c.skills : [];
     el('detail-skills-count').textContent = skills.length + (skills.length === 1 ? ' skill' : ' skills');
     el('detail-skills-list').innerHTML = skills.length
       ? skills.map(function (s) {
-          return '<span class="app-badge px-12px py-6px bg-surface-container text-surface border-1px border-outline-variant">' + escapeHtml(s) + '</span>';
+          var removeBtn = editable
+            ? ' <button type="button" data-remove-skill="' + escapeHtml(s) + '" aria-label="Remove ' + escapeHtml(s) + '" class="border-0 bg-transparent p-0 text-muted hover-primary fw-700 cursor-pointer">×</button>'
+            : '';
+          return '<span class="app-badge px-12px py-6px bg-surface-container text-surface border-1px border-outline-variant">' + escapeHtml(s) + removeBtn + '</span>';
         }).join('')
       : '<span class="fs-14px text-muted">No skills recorded.</span>';
 
-    var editable = canWriteCandidate() && !c.archived;
+    el('detail-skills-add-row').hidden = !editable;
     el('detail-edit-btn').hidden = !editable;
     el('detail-status-select').hidden = !editable;
     el('detail-status-select').value = c.status;
@@ -1127,6 +1131,93 @@
     // Directory & Detail actions
     el('open-add-btn').addEventListener('click', function () { openCandidateDrawer(null); });
     el('candidate-form').addEventListener('submit', submitCandidateForm);
+
+    async function updateCandidateSkills(nextSkills, successMessage) {
+      var c = state.selectedCandidate;
+      if (!c) return;
+      var payload = {
+        firstName: c.firstName,
+        lastName: c.lastName,
+        email: c.email,
+        phone: c.phone || null,
+        currentTitle: c.currentTitle || null,
+        currentCompany: c.currentCompany || null,
+        yearsExperience: c.yearsExperience != null ? c.yearsExperience : 0,
+        status: c.status || 'NEW',
+        currentDepartmentCode: c.currentDepartment ? c.currentDepartment.code : null,
+        resumeUrl: c.resumeUrl || null,
+        notes: c.notes || null,
+        skills: nextSkills,
+        expectedVersion: c.version != null ? c.version : null
+      };
+      var updated = await apiFetch('/api/v1/candidates/' + c.id, {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      });
+      state.selectedCandidate = updated;
+      renderCandidateCoreDetails(updated);
+      loadSkillsCatalog();
+      showToast(successMessage, 'success');
+    }
+
+    el('detail-add-skill-btn').addEventListener('click', async function () {
+      var c = state.selectedCandidate;
+      if (!c) return;
+      var input = el('detail-skill-input');
+      var toAdd = input.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (toAdd.length === 0) {
+        showToast('Enter at least one skill name.', 'error');
+        return;
+      }
+      var current = Array.isArray(c.skills) ? c.skills.slice() : [];
+      var existingLower = new Set(current.map(function (s) { return s.toLowerCase(); }));
+      var added = 0;
+      toAdd.forEach(function (s) {
+        if (!existingLower.has(s.toLowerCase())) {
+          current.push(s);
+          existingLower.add(s.toLowerCase());
+          added++;
+        }
+      });
+      if (added === 0) {
+        showToast('Skill already added.', 'error');
+        return;
+      }
+      if (current.length > 30) {
+        showToast('A candidate may have at most 30 skills.', 'error');
+        return;
+      }
+      var btn = el('detail-add-skill-btn');
+      btn.disabled = true;
+      try {
+        await updateCandidateSkills(current, added === 1 ? 'Skill added.' : added + ' skills added.');
+        input.value = '';
+      } catch (err) {
+        if (err.message !== 'Unauthorized') showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el('detail-skill-input').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        el('detail-add-skill-btn').click();
+      }
+    });
+
+    el('detail-skills-list').addEventListener('click', async function (e) {
+      var rm = e.target.closest('button[data-remove-skill]');
+      if (!rm || !state.selectedCandidate) return;
+      var target = rm.getAttribute('data-remove-skill');
+      var current = Array.isArray(state.selectedCandidate.skills) ? state.selectedCandidate.skills : [];
+      var next = current.filter(function (s) { return s !== target; });
+      try {
+        await updateCandidateSkills(next, 'Removed skill "' + target + '".');
+      } catch (err) {
+        if (err.message !== 'Unauthorized') showToast(err.message, 'error');
+      }
+    });
 
     el('detail-edit-btn').addEventListener('click', function () {
       if (state.selectedCandidate) openCandidateDrawer(state.selectedCandidate);

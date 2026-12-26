@@ -406,6 +406,13 @@
               <span id="detail-skills-count" class="font-mono fs-12px text-muted">0 skills</span>
             </div>
             <div id="detail-skills-list" class="d-flex flex-wrap gap-8px"></div>
+            <div id="detail-skills-add-row" hidden class="d-flex flex-wrap items-center gap-8px mt-16px pt-16px border-t-1px border-outline-variant">
+              <input id="detail-skill-input" type="text" placeholder="Add skill(s), comma-separated (e.g. Docker, Redis)" list="skills-datalist" aria-label="Add skill" class="app-input flex-1 fs-12px py-6px px-12px">
+              <button id="detail-add-skill-btn" type="button" class="app-btn app-btn-soft app-btn-sm">
+                <span class="material-symbols-outlined fs-16px" aria-hidden="true">add</span>
+                <span>Add skill</span>
+              </button>
+            </div>
           </section>
 
           <!-- Notes & Resume Card -->
