@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.util.Collection;
@@ -235,6 +236,9 @@ public class LoggingAspect {
         }
         if (arg instanceof HttpServletRequest req) {
             return "HttpServletRequest[" + req.getMethod() + " " + req.getRequestURI() + "]";
+        }
+        if (arg instanceof MultipartFile file) {
+            return "MultipartFile[size=" + file.getSize() + "]";
         }
         if (arg instanceof String[] arr) {
             return "String[][count=" + arr.length + "]";

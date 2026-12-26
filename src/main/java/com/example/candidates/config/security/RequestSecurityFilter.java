@@ -32,21 +32,28 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
 
     private static final Set<String> BODY_METHODS = Set.of("POST", "PUT", "PATCH");
     private static final Pattern CANDIDATE_BY_ID_URI = Pattern.compile("^/api/v1/candidates/\\d+$");
+    private static final Pattern IMPORT_ERRORS_URI = Pattern.compile("^/api/v1/candidates/imports/\\d+/errors$");
+    private static final String IMPORT_UPLOAD_URI = "/api/v1/candidates/imports";
     private static final Set<String> LIST_QUERY_PARAMS = Set.of("q", "filterBy", "page", "size", "cursor", "sortBy", "sortDir");
+    private static final Set<String> PAGE_QUERY_PARAMS = Set.of("page", "size");
     private static final Set<String> CURSOR_QUERY_PARAMS = Set.of("cursor", "size");
     private static final Set<String> GET_BY_ID_QUERY_PARAMS = Set.of("includeArchived");
+    private static final long MULTIPART_FRAMING_OVERHEAD_BYTES = 65536L;
 
     private final HandlerExceptionResolver exceptionResolver;
     private final long maxBodyBytes;
+    private final long maxImportBytes;
     private final int maxQueryLength;
 
     public RequestSecurityFilter(
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver,
             @Value("${app.security.request.max-body-bytes:65536}") long maxBodyBytes,
+            @Value("${app.import.max-file-bytes:10485760}") long maxImportFileBytes,
             @Value("${app.security.request.max-query-length:2048}") int maxQueryLength
     ) {
         this.exceptionResolver = exceptionResolver;
         this.maxBodyBytes = maxBodyBytes;
+        this.maxImportBytes = maxImportFileBytes + MULTIPART_FRAMING_OVERHEAD_BYTES;
         this.maxQueryLength = maxQueryLength;
     }
 
@@ -86,16 +93,25 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
                 return;
             }
 
+            boolean isCsvImportUpload = "POST".equals(request.getMethod()) && IMPORT_UPLOAD_URI.equals(uri);
+            long allowedMaxBody = isCsvImportUpload ? maxImportBytes : maxBodyBytes;
             long contentLength = request.getContentLengthLong();
-            if (contentLength > maxBodyBytes) {
+            if (contentLength > allowedMaxBody) {
                 reject(request, response, HttpStatus.PAYLOAD_TOO_LARGE, "Payload Too Large",
-                        "Request body exceeds maximum allowed size of " + maxBodyBytes + " bytes.");
+                        "Request body exceeds maximum allowed size of " + allowedMaxBody + " bytes.");
                 return;
             }
 
             if (requiresJsonContentType(request, contentLength)) {
                 String contentType = request.getContentType();
-                if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith(MediaType.APPLICATION_JSON_VALUE)) {
+                String lowerContentType = contentType != null ? contentType.toLowerCase(Locale.ROOT) : "";
+                if (isCsvImportUpload) {
+                    if (!lowerContentType.startsWith(MediaType.MULTIPART_FORM_DATA_VALUE)) {
+                        reject(request, response, HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type",
+                                "Content-Type must be multipart/form-data for CSV imports.");
+                        return;
+                    }
+                } else if (!lowerContentType.startsWith(MediaType.APPLICATION_JSON_VALUE)) {
                     reject(request, response, HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type",
                             "Content-Type must be application/json for requests with a body.");
                     return;
@@ -142,6 +158,9 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
             }
             if (CANDIDATE_BY_ID_URI.matcher(uri).matches()) {
                 return GET_BY_ID_QUERY_PARAMS;
+            }
+            if (IMPORT_ERRORS_URI.matcher(uri).matches()) {
+                return PAGE_QUERY_PARAMS;
             }
         }
         return Set.of();

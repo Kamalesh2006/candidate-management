@@ -66,6 +66,11 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: false
 
+  servlet:
+    multipart:
+      max-file-size: ${IMPORT_MAX_FILE_SIZE:10MB}
+      max-request-size: ${IMPORT_MAX_REQUEST_SIZE:11MB}
+
   lifecycle:
     timeout-per-shutdown-phase: 20s
 
@@ -145,3 +150,9 @@ app:
     jwt:
       issuer: ${JWT_ISSUER:candidate-management}
       expiration: ${JWT_EXPIRATION:1h}
+  import:
+    max-file-bytes: ${IMPORT_MAX_FILE_BYTES:10485760}
+    max-rows: ${IMPORT_MAX_ROWS:50000}
+    chunk-size: ${IMPORT_CHUNK_SIZE:250}
+    poll-delay-ms: ${IMPORT_POLL_DELAY_MS:2000}
+    lease-duration: ${IMPORT_LEASE_DURATION:60s}
