@@ -1753,6 +1753,7 @@
       if (e.message !== 'Unauthorized') {
         el('csv-error').textContent = e.message;
         el('csv-error').hidden = false;
+        showToast(e.message, 'error');
       }
     }
   }
@@ -2486,6 +2487,7 @@
         if (err.message !== 'Unauthorized') {
           el('csv-error').textContent = err.message;
           el('csv-error').hidden = false;
+          showToast(err.message, 'error');
         }
         el('csv-upload-btn').disabled = false;
       }
