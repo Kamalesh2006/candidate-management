@@ -126,7 +126,7 @@ public class CandidateService {
                 trimToNull(request.phone()),
                 trimToNull(request.currentTitle()),
                 trimToNull(request.currentCompany()),
-                request.yearsExperience(),
+                request.yearsExperience() != null ? request.yearsExperience() : BigDecimal.ZERO,
                 request.status() != null ? request.status() : CandidateStatus.NEW,
                 department,
                 trimToNull(request.resumeUrl()),
@@ -434,7 +434,7 @@ public class CandidateService {
                 trimToNull(request.phone()),
                 trimToNull(request.currentTitle()),
                 trimToNull(request.currentCompany()),
-                request.yearsExperience(),
+                request.yearsExperience() != null ? request.yearsExperience() : BigDecimal.ZERO,
                 nextStatus,
                 trimToNull(request.resumeUrl()),
                 trimToNull(request.notes())

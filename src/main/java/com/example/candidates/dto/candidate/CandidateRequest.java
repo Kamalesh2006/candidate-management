@@ -7,7 +7,6 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
@@ -51,7 +50,7 @@ public record CandidateRequest(
         @Size(max = 150, message = "Current company must be at most 150 characters")
         String currentCompany,
 
-        @NotNull(message = "Years of experience is required")
+        // Optional on input; defaults to 0.0 when omitted in service/domain layer.
         @DecimalMin(value = "0.0", message = "Years of experience cannot be negative")
         @DecimalMax(value = "80.0", message = "Years of experience cannot exceed 80")
         @Digits(integer = 2, fraction = 1, message = "Years of experience must have at most 2 integer digits and 1 decimal place")

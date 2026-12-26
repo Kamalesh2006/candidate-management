@@ -124,7 +124,7 @@ public class Candidate {
         this.phone = phone;
         this.currentTitle = currentTitle;
         this.currentCompany = currentCompany;
-        this.yearsExperience = yearsExperience;
+        this.yearsExperience = yearsExperience != null ? yearsExperience : BigDecimal.ZERO;
         this.status = status != null ? status : CandidateStatus.NEW;
         this.currentDepartment = currentDepartment;
         this.resumeUrl = resumeUrl;
@@ -161,7 +161,7 @@ public class Candidate {
         this.phone = phone;
         this.currentTitle = currentTitle;
         this.currentCompany = currentCompany;
-        this.yearsExperience = yearsExperience;
+        this.yearsExperience = yearsExperience != null ? yearsExperience : BigDecimal.ZERO;
         this.status = status;
         this.resumeUrl = resumeUrl;
         this.notes = notes;

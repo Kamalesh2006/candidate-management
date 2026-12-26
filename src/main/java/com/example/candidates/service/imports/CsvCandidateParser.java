@@ -134,7 +134,7 @@ public final class CsvCandidateParser {
 
         BigDecimal yearsExperience;
         try {
-            yearsExperience = (rawYears == null || rawYears.isBlank()) ? null : new BigDecimal(rawYears.trim());
+            yearsExperience = (rawYears == null || rawYears.isBlank()) ? BigDecimal.ZERO : new BigDecimal(rawYears.trim());
         } catch (NumberFormatException ex) {
             return new ParsedCsvRow(rowNumber, null, "yearsExperience must be a valid decimal number.");
         }

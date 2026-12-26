@@ -588,7 +588,7 @@
       el('form-last-name').value = candidate.lastName || '';
       el('form-email').value = candidate.email || '';
       el('form-phone').value = candidate.phone || '';
-      el('form-experience').value = candidate.yearsExperience != null ? candidate.yearsExperience : '';
+      el('form-experience').value = candidate.yearsExperience != null ? candidate.yearsExperience : 0;
       el('form-title').value = candidate.currentTitle || '';
       el('form-company').value = candidate.currentCompany || '';
       el('form-department').value = candidate.currentDepartment ? candidate.currentDepartment.code : '';
@@ -600,6 +600,7 @@
       el('drawer-title').textContent = 'Add candidate';
       el('form-id').value = '';
       el('form-version').value = '';
+      el('form-experience').value = '0';
       el('form-status').value = 'NEW';
     }
     el('candidate-drawer').showModal();
@@ -623,7 +624,7 @@
       phone: el('form-phone').value.trim() || null,
       currentTitle: el('form-title').value.trim() || null,
       currentCompany: el('form-company').value.trim() || null,
-      yearsExperience: expRaw === '' ? null : Number(expRaw),
+      yearsExperience: expRaw === '' ? 0 : Number(expRaw),
       status: el('form-status').value || null,
       currentDepartmentCode: deptCode,
       resumeUrl: el('form-resume-url').value.trim() || null,

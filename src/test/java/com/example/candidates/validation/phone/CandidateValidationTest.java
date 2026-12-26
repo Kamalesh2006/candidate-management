@@ -68,6 +68,25 @@ class CandidateValidationTest {
         assertThat(violations).extracting(v -> v.getPropertyPath().toString()).contains("phone");
     }
 
+    @Test
+    void nullYearsExperienceIsAllowedAndNegativeIsRejected() {
+        CandidateRequest omittedExp = new CandidateRequest(
+                "Ananya", "Rao", "valid.user@example.com", "+91-9845012345", "Engineer", "Acme",
+                null, CandidateStatus.NEW, "ENG", "https://example.com/cv.pdf",
+                "Clean notes", List.of("Java"), null
+        );
+        assertThat(validator.validate(omittedExp)).isEmpty();
+
+        CandidateRequest negativeExp = new CandidateRequest(
+                "Ananya", "Rao", "valid.user@example.com", "+91-9845012345", "Engineer", "Acme",
+                new BigDecimal("-0.5"), CandidateStatus.NEW, "ENG", "https://example.com/cv.pdf",
+                "Clean notes", List.of("Java"), null
+        );
+        assertThat(validator.validate(negativeExp))
+                .extracting(v -> v.getPropertyPath().toString())
+                .contains("yearsExperience");
+    }
+
     private CandidateRequest requestWith(String firstName, String lastName, String phone) {
         return new CandidateRequest(
                 firstName,
