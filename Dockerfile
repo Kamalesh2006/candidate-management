@@ -1,16 +1,14 @@
 # Multi-stage build for Render / containerized deployment (Java 21 + Spring Boot 3.5)
 
-FROM eclipse-temurin:21-jdk-jammy AS build
+FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 
-# Copy Maven wrapper and project descriptor first for layer caching
-COPY .mvn .mvn
-COPY mvnw pom.xml ./
-RUN chmod +x mvnw
+# Use the image's bundled Maven instead of mvnw, so the build never downloads a Maven distribution
+COPY pom.xml ./
 
 # Copy application source and build executable fat JAR
 COPY src src
-RUN ./mvnw -B -DskipTests clean package
+RUN mvn -B -DskipTests clean package
 
 FROM eclipse-temurin:21-jre-jammy AS runtime
 WORKDIR /app
