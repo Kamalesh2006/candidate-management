@@ -71,7 +71,7 @@ try {
   assert(await page.locator(`#candidate-tbody:has-text("uitest-${stamp}@example.test")`).isVisible(), 'Created candidate appears in directory');
 
   // 5. Candidate Details layout: Whereabouts & Compensation are inside left column
-  await page.locator(`#candidate-tbody tr:has-text("uitest-${stamp}@example.test") button[data-action="details"]`).click();
+  await page.locator(`#candidate-tbody tr:has-text("uitest-${stamp}@example.test") td:nth-child(3)`).click();
   await page.waitForSelector('#view-details:not([hidden])');
   const wbInLeft = await page.locator('.lg-col-span-8 #whereabouts-card').count();
   const compInLeft = await page.locator('.lg-col-span-8 #compensation-card').count();

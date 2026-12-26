@@ -359,6 +359,22 @@ table {
   transition: border-color var(--motion-fast), background-color var(--motion-fast);
 }
 
+.app-input-sm {
+  font-size: 12px;
+  line-height: 16px;
+  padding: 4px 8px;
+  height: 26px;
+}
+
+.app-input-compact {
+  width: 68px;
+  flex-shrink: 0;
+}
+
+.app-input-auto {
+  width: auto;
+}
+
 .app-input::placeholder {
   color: #808A8B;
   opacity: 1;
@@ -731,6 +747,40 @@ dialog.app-photo-modal {
 
 .app-table tbody tr:hover {
   background-color: var(--color-surface-low);
+}
+
+.app-table tbody tr.app-row-clickable {
+  cursor: pointer;
+}
+
+.app-table tbody tr.is-selected {
+  background-color: var(--color-secondary-tint);
+}
+
+.col-select {
+  width: 40px;
+  text-align: center;
+}
+
+.app-checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+  vertical-align: middle;
+  margin: 0;
+}
+
+.app-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: var(--radius-default);
+  border: 1px solid var(--color-primary);
+  background-color: var(--color-secondary-tint);
 }
 
 .app-dl-row {

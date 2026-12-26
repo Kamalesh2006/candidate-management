@@ -45,7 +45,9 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
 
     private final HandlerExceptionResolver exceptionResolver;
     private final long maxBodyBytes;
+    private final long maxImportFileBytes;
     private final long maxImportBytes;
+    private final long maxPhotoFileBytes;
     private final long maxPhotoBytes;
     private final int maxQueryLength;
 
@@ -58,7 +60,9 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
     ) {
         this.exceptionResolver = exceptionResolver;
         this.maxBodyBytes = maxBodyBytes;
+        this.maxImportFileBytes = maxImportFileBytes;
         this.maxImportBytes = maxImportFileBytes + MULTIPART_FRAMING_OVERHEAD_BYTES;
+        this.maxPhotoFileBytes = maxPhotoFileBytes;
         this.maxPhotoBytes = maxPhotoFileBytes + MULTIPART_FRAMING_OVERHEAD_BYTES;
         this.maxQueryLength = maxQueryLength;
     }
@@ -106,10 +110,12 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
                     : maxBodyBytes;
             long contentLength = request.getContentLengthLong();
             if (contentLength > allowedMaxBody) {
-                reject(request, response, HttpStatus.PAYLOAD_TOO_LARGE, "Payload Too Large",
-                        isPhotoUpload
-                                ? "Profile photo exceeds the maximum allowed upload size."
-                                : "Request body exceeds maximum allowed size of " + allowedMaxBody + " bytes.");
+                String message = isPhotoUpload
+                        ? "Profile photo exceeds the maximum allowed size of " + formatSize(maxPhotoFileBytes) + "."
+                        : isCsvImportUpload
+                        ? "CSV file exceeds maximum allowed size of " + formatSize(maxImportFileBytes) + "."
+                        : "Request body exceeds maximum allowed size of " + formatSize(maxBodyBytes) + ".";
+                reject(request, response, HttpStatus.PAYLOAD_TOO_LARGE, "Payload Too Large", message);
                 return;
             }
 
@@ -156,6 +162,14 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
             if ("GET".equals(request.getMethod()) && CANDIDATE_PHOTO_READ_URI.matcher(uri).matches()) {
                 response.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
             }
+        } else if ("/".equals(uri)
+                || "/index.html".equals(uri)
+                || "/app.js".equals(uri)
+                || "/styles.css".equals(uri)
+                || "/candidates/list".equals(uri)
+                || (uri != null && uri.matches("^/candidates/\\d+/details$"))) {
+            // Always revalidate UI shell assets so index.html, app.js, and styles.css stay in sync.
+            response.setHeader("Cache-Control", "no-cache");
         }
     }
 
@@ -212,6 +226,28 @@ public class RequestSecurityFilter extends OncePerRequestFilter {
         }
         String lower = value.toLowerCase(Locale.ROOT);
         return lower.contains("%00") || lower.contains("%0d") || lower.contains("%0a");
+    }
+
+    public static String formatSize(long bytes) {
+        double gb = bytes / (1024.0 * 1024.0 * 1024.0);
+        if (gb >= 1.0) {
+            return formatDecimal(gb) + " GB";
+        }
+        double mb = bytes / (1024.0 * 1024.0);
+        if (mb >= 1.0) {
+            return formatDecimal(mb) + " MB";
+        }
+        double kb = bytes / 1024.0;
+        if (kb >= 1.0) {
+            return formatDecimal(kb) + " KB";
+        }
+        return "< 1 KB";
+    }
+
+    private static String formatDecimal(double value) {
+        return value == Math.rint(value)
+                ? String.valueOf((long) value)
+                : String.format(Locale.ROOT, "%.1f", value);
     }
 
     private void reject(

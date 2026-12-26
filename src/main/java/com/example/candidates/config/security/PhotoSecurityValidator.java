@@ -276,13 +276,8 @@ public class PhotoSecurityValidator {
         return new RequestValidationException(
                 HttpStatus.PAYLOAD_TOO_LARGE,
                 "Payload Too Large",
-                "Profile photo exceeds the maximum allowed size of " + maxPhotoBytes + " bytes (" + formatLimitMb() + ")."
+                "Profile photo exceeds the maximum allowed size of " + RequestSecurityFilter.formatSize(maxPhotoBytes) + "."
         );
-    }
-
-    private String formatLimitMb() {
-        double mb = maxPhotoBytes / (1024.0 * 1024.0);
-        return (mb == Math.rint(mb) ? String.valueOf((long) mb) : String.format(Locale.ROOT, "%.1f", mb)) + " MB";
     }
 
     public static String detectAllowedImageType(byte[] bytes) {

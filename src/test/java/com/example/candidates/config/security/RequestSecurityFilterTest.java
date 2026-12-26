@@ -97,5 +97,11 @@ class RequestSecurityFilterTest {
                 .andExpect(status().isOk());
         mockMvc.perform(get("/app.js"))
                 .andExpect(status().isOk());
+        mockMvc.perform(get("/candidates/list"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-cache"));
+        mockMvc.perform(get("/candidates/1/details"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-cache"));
     }
 }

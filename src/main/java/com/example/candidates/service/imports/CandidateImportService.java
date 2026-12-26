@@ -1,5 +1,6 @@
 package com.example.candidates.service.imports;
 
+import com.example.candidates.config.security.RequestSecurityFilter;
 import com.example.candidates.domain.imports.ImportJob;
 import com.example.candidates.domain.imports.ImportJobStatus;
 import com.example.candidates.dto.common.PageResponse;
@@ -76,7 +77,7 @@ public class CandidateImportService {
         }
         if (file.getSize() > maxFileBytes) {
             throw new InvalidRequestException(
-                    "CSV file exceeds maximum allowed size of " + maxFileBytes + " bytes."
+                    "CSV file exceeds maximum allowed size of " + RequestSecurityFilter.formatSize(maxFileBytes) + "."
             );
         }
 

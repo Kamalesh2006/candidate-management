@@ -86,19 +86,12 @@
     <!-- Shared Top Horizontal Navigation (64px) -->
     <header class="sticky top-0 z-20 h-64px bg-surface-lowest border-b-1px border-outline-variant">
       <div class="max-w-7xl mx-auto h-full px-24px d-flex items-center justify-between gap-16px">
-        <div class="d-flex items-center gap-32px">
-          <a href="#directory" id="brand-home" class="d-flex items-center gap-8px">
-            <div class="w-32px h-32px rounded-6px bg-primary text-on-primary d-flex items-center justify-center">
-              <span class="material-symbols-outlined fs-18px" aria-hidden="true">badge</span>
-            </div>
-            <span class="font-headline fs-18px fw-600 lh-24px tracking-tight">candidate-management</span>
-          </a>
-
-          <nav aria-label="Primary navigation" class="d-none md-d-flex items-center gap-8px">
-            <button id="nav-directory" type="button" class="app-nav-link border-0 bg-transparent is-active">Candidate directory</button>
-            <button id="nav-details" type="button" class="app-nav-link border-0 bg-transparent">Candidate details</button>
-          </nav>
-        </div>
+        <a href="/candidates/list" id="brand-home" class="d-flex items-center gap-8px">
+          <div class="w-32px h-32px rounded-6px bg-primary text-on-primary d-flex items-center justify-center">
+            <span class="material-symbols-outlined fs-18px" aria-hidden="true">badge</span>
+          </div>
+          <span class="font-headline fs-18px fw-600 lh-24px tracking-tight">candidate-management</span>
+        </a>
 
         <div class="d-flex items-center gap-12px">
           <div class="d-flex items-center gap-6px px-12px py-4px rounded-4px bg-surface-low border-1px border-outline-variant">
@@ -180,9 +173,9 @@
         <!-- Sort & Advanced Filter Controls Row -->
         <div class="d-flex flex-wrap items-center justify-between gap-8px pt-16px border-t-1px border-outline-variant">
           <div class="d-flex flex-wrap items-center gap-8px">
-            <label class="d-flex items-center gap-6px fs-12px fw-600 text-muted">
+            <label class="d-flex items-center gap-6px fs-12px fw-600 text-muted whitespace-nowrap">
               <span>Sort by</span>
-              <select id="sort-by-select" aria-label="Sort field" class="app-input w-fit py-4px px-8px fs-12px bg-surface-low">
+              <select id="sort-by-select" aria-label="Sort field" class="app-input app-input-sm app-input-auto bg-surface-low">
                 <option value="updatedAt" selected>Updated date</option>
                 <option value="createdAt">Created date</option>
                 <option value="firstName">First name</option>
@@ -251,11 +244,36 @@
         <button id="list-retry-btn" type="button" class="app-btn app-btn-secondary app-btn-sm">Retry</button>
       </div>
 
+      <!-- Contextual Bulk Action Bar (shown when 1+ rows are selected) -->
+      <div id="bulk-action-bar" hidden class="app-bulk-bar" role="region" aria-label="Bulk actions">
+        <div class="d-flex items-center gap-8px">
+          <span id="bulk-selected-count" class="font-mono fs-12px fw-600 text-primary tabular-nums">0 selected</span>
+          <button id="bulk-clear-btn" type="button" class="border-0 bg-transparent p-0 fs-12px fw-600 text-muted hover-primary hover-underline">Clear</button>
+        </div>
+        <div class="d-flex flex-wrap items-center gap-8px">
+          <button id="bulk-export-btn" type="button" class="app-btn app-btn-secondary app-btn-sm">
+            <span class="material-symbols-outlined fs-16px" aria-hidden="true">download</span>
+            <span>Export selected CSV</span>
+          </button>
+          <button id="bulk-restore-btn" type="button" hidden class="app-btn app-btn-soft app-btn-sm">
+            <span class="material-symbols-outlined fs-16px" aria-hidden="true">restore_from_trash</span>
+            <span>Restore selected</span>
+          </button>
+          <button id="bulk-delete-btn" type="button" class="app-btn app-btn-danger-outline app-btn-sm">
+            <span class="material-symbols-outlined fs-16px" aria-hidden="true">delete</span>
+            <span>Delete selected</span>
+          </button>
+        </div>
+      </div>
+
       <!-- Candidate Directory Table -->
       <div class="w-full overflow-x-auto rounded-6px border-1px border-outline-variant bg-surface-lowest">
         <table class="app-table">
           <thead>
             <tr>
+              <th id="select-all-th" class="col-select" hidden>
+                <input id="select-all-checkbox" type="checkbox" aria-label="Select all visible candidates" class="app-checkbox">
+              </th>
               <th><button type="button" class="app-sort-btn" data-sort="id">ID <span class="sort-indicator"></span></button></th>
               <th><button type="button" class="app-sort-btn" data-sort="firstName">Candidate <span class="sort-indicator"></span></button></th>
               <th>Designation</th>
@@ -276,11 +294,11 @@
       <!-- Pagination Bar -->
       <div class="d-flex flex-col md-flex-row md-items-center justify-between gap-12px">
         <div class="d-flex items-center gap-8px fs-12px text-muted">
-          <span id="pagination-summary" class="font-mono tabular-nums">Page 1 of 1</span>
+          <span id="pagination-summary" class="font-mono tabular-nums whitespace-nowrap">Page 1 of 1</span>
           <span>·</span>
-          <label class="d-flex items-center gap-6px">
+          <label class="d-flex items-center gap-6px whitespace-nowrap">
             <span>Rows</span>
-            <select id="page-size-select" class="app-input w-80px py-4px px-8px fs-12px">
+            <select id="page-size-select" class="app-input app-input-sm app-input-compact">
               <option value="10">10</option>
               <option value="20" selected>20</option>
               <option value="50">50</option>
@@ -288,9 +306,9 @@
           </label>
         </div>
         <div class="d-flex flex-wrap items-center gap-8px">
-          <label class="d-flex items-center gap-6px fs-12px text-muted">
+          <label class="d-flex items-center gap-6px fs-12px text-muted whitespace-nowrap">
             <span>Go to</span>
-            <input id="goto-page-input" type="number" min="1" value="1" aria-label="Go to page number" class="app-input w-80px py-4px px-8px fs-12px font-mono tabular-nums">
+            <input id="goto-page-input" type="number" min="1" value="1" aria-label="Go to page number" class="app-input app-input-sm app-input-compact font-mono tabular-nums">
           </label>
           <button id="goto-page-btn" type="button" class="app-btn app-btn-secondary app-btn-sm">Go</button>
           <button id="prev-page-btn" type="button" class="app-btn app-btn-secondary app-btn-sm" disabled>
@@ -346,7 +364,7 @@
         </div>
 
         <div class="d-flex flex-wrap items-center gap-8px">
-          <select id="detail-status-select" aria-label="Update pipeline status" hidden class="app-input w-fit">
+          <select id="detail-status-select" aria-label="Update pipeline status" hidden class="app-input app-input-auto">
             <option value="NEW">New</option>
             <option value="SCREENING">Screening</option>
             <option value="INTERVIEW">Interview</option>
@@ -360,8 +378,8 @@
             <span>Edit details</span>
           </button>
           <button id="detail-archive-btn" type="button" hidden class="app-btn app-btn-danger-outline">
-            <span class="material-symbols-outlined fs-18px" aria-hidden="true">archive</span>
-            <span id="detail-archive-label">Archive</span>
+            <span id="detail-archive-icon" class="material-symbols-outlined fs-18px" aria-hidden="true">delete</span>
+            <span id="detail-archive-label">Delete</span>
           </button>
         </div>
       </div>
@@ -427,7 +445,7 @@
             </div>
             <div id="detail-skills-list" class="d-flex flex-wrap gap-8px"></div>
             <div id="detail-skills-add-row" hidden class="d-flex flex-wrap items-center gap-8px mt-16px pt-16px border-t-1px border-outline-variant">
-              <input id="detail-skill-input" type="text" placeholder="Add skill(s), comma-separated (e.g. Docker, Redis)" list="skills-datalist" aria-label="Add skill" class="app-input flex-1 fs-12px py-6px px-12px">
+              <input id="detail-skill-input" type="text" placeholder="Add skill(s), comma-separated (e.g. Docker, Redis)" list="skills-datalist" aria-label="Add skill" class="app-input app-input-sm flex-1">
               <button id="detail-add-skill-btn" type="button" class="app-btn app-btn-soft app-btn-sm">
                 <span class="material-symbols-outlined fs-16px" aria-hidden="true">add</span>
                 <span>Add skill</span>
@@ -848,14 +866,14 @@
   <!-- ===================== MODAL: ARCHIVE / RESTORE CONFIRM ===================== -->
   <dialog id="confirm-modal" role="alertdialog" class="app-modal app-modal-sm" aria-labelledby="confirm-modal-title">
     <header class="px-24px py-16px border-b-1px border-outline-variant">
-      <h2 id="confirm-modal-title" class="font-headline fs-18px fw-600">Archive candidate?</h2>
+      <h2 id="confirm-modal-title" class="font-headline fs-18px fw-600">Delete candidate?</h2>
     </header>
     <div class="p-24px">
       <p id="confirm-modal-body" class="fs-14px lh-20px text-muted"></p>
     </div>
     <footer class="d-flex items-center justify-end gap-8px px-24px py-16px border-t-1px border-outline-variant bg-surface-low">
       <button type="button" data-close-dialog="confirm-modal" class="app-btn app-btn-secondary">Cancel</button>
-      <button id="confirm-action-btn" type="button" class="app-btn app-btn-danger">Archive</button>
+      <button id="confirm-action-btn" type="button" class="app-btn app-btn-danger">Delete</button>
     </footer>
   </dialog>
 

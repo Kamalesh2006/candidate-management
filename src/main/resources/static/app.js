@@ -26,11 +26,13 @@
     totalPages: 0,
     totalElements: 0,
     candidates: [],
+    selectedIds: new Set(),
     selectedCandidate: null,
     selectedWhereabouts: null,
     selectedCompensation: null,
     selectedHistory: [],
     pendingConfirm: null,
+    pendingRoute: null,
     photoUrls: {},
     photoLoading: {},
     thumbUrls: {},
@@ -331,265 +333,6 @@
     revokePhotoUrl(candidateId);
     syncCandidateHasPhoto(candidateId, false);
     applyPhotoToDom(candidateId, null, null);
-  }
-
-  function getInitials(firstName, lastName) {
-    var first = (firstName || '').trim();
-    var last = (lastName || '').trim();
-    if (first && last) {
-      return (first.charAt(0) + last.charAt(0)).toUpperCase();
-    }
-    var single = first || last;
-    if (!single) return '?';
-    var parts = single.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) {
-      return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
-    }
-    return single.slice(0, 2).toUpperCase();
-  }
-
-  function renderAvatarContent(node, url, initials) {
-    if (!node) return;
-    if (url) {
-      node.innerHTML = '<img src="' + escapeHtml(url) + '" alt="">';
-    } else {
-      node.textContent = initials || '?';
-    }
-  }
-
-  function revokePhotoUrl(id) {
-    var key = String(id);
-    if (state.photoUrls[key]) {
-      URL.revokeObjectURL(state.photoUrls[key]);
-      delete state.photoUrls[key];
-    }
-    delete state.photoLoading[key];
-    if (state.thumbUrls[key]) {
-      URL.revokeObjectURL(state.thumbUrls[key]);
-      delete state.thumbUrls[key];
-    }
-    delete state.thumbLoading[key];
-  }
-
-  function clearAllPhotoUrls() {
-    Object.keys(state.photoUrls).forEach(function (k) {
-      URL.revokeObjectURL(state.photoUrls[k]);
-    });
-    Object.keys(state.thumbUrls).forEach(function (k) {
-      URL.revokeObjectURL(state.thumbUrls[k]);
-    });
-    state.photoUrls = {};
-    state.photoLoading = {};
-    state.thumbUrls = {};
-    state.thumbLoading = {};
-  }
-
-  function clearFormPhotoPreviewUrl() {
-    if (state.formPhotoPreviewUrl) {
-      URL.revokeObjectURL(state.formPhotoPreviewUrl);
-      state.formPhotoPreviewUrl = null;
-    }
-  }
-
-  async function ensureCandidatePhotoUrl(id, hasPhoto) {
-    var key = String(id);
-    if (!hasPhoto) {
-      revokePhotoUrl(key);
-      return null;
-    }
-    if (state.photoUrls[key]) {
-      return state.photoUrls[key];
-    }
-    if (state.photoLoading[key]) {
-      return state.photoLoading[key];
-    }
-    var promise = fetch('/api/v1/candidates/' + id + '/photo', {
-      headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
-    }).then(function (res) {
-      if (!res.ok) return null;
-      return res.blob().then(function (blob) {
-        var url = URL.createObjectURL(blob);
-        state.photoUrls[key] = url;
-        return url;
-      });
-    }).catch(function () {
-      return null;
-    }).finally(function () {
-      delete state.photoLoading[key];
-    });
-    state.photoLoading[key] = promise;
-    return promise;
-  }
-
-  async function ensureCandidateThumbUrl(id, hasPhoto) {
-    var key = String(id);
-    if (!hasPhoto) {
-      return null;
-    }
-    if (state.thumbUrls[key]) {
-      return state.thumbUrls[key];
-    }
-    if (state.thumbLoading[key]) {
-      return state.thumbLoading[key];
-    }
-    var promise = fetch('/api/v1/candidates/' + id + '/photo/thumbnail', {
-      headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
-    }).then(function (res) {
-      if (!res.ok) return null;
-      return res.blob().then(function (blob) {
-        var url = URL.createObjectURL(blob);
-        state.thumbUrls[key] = url;
-        return url;
-      });
-    }).catch(function () {
-      return null;
-    }).finally(function () {
-      delete state.thumbLoading[key];
-    });
-    state.thumbLoading[key] = promise;
-    return promise;
-  }
-
-  function applyPhotoToDom(id, fullUrl, thumbUrl) {
-    var key = String(id);
-    var listUrl = thumbUrl !== undefined ? thumbUrl : fullUrl;
-    document.querySelectorAll('[data-avatar-id="' + key + '"]').forEach(function (node) {
-      renderAvatarContent(node, listUrl, node.getAttribute('data-initials') || '?');
-    });
-    if (state.selectedCandidate && String(state.selectedCandidate.id) === key) {
-      var detailAvatar = el('detail-avatar');
-      if (detailAvatar) {
-        renderAvatarContent(detailAvatar, fullUrl, getInitials(state.selectedCandidate.firstName, state.selectedCandidate.lastName));
-      }
-    }
-  }
-
-  function hydrateCandidatePhotos(list) {
-    (list || []).forEach(function (c) {
-      if (!c || !c.hasPhoto) return;
-      var key = String(c.id);
-      if (state.thumbUrls[key]) {
-        document.querySelectorAll('[data-avatar-id="' + key + '"]').forEach(function (node) {
-          renderAvatarContent(node, state.thumbUrls[key], node.getAttribute('data-initials') || '?');
-        });
-        return;
-      }
-      ensureCandidateThumbUrl(c.id, true).then(function (url) {
-        if (url) {
-          document.querySelectorAll('[data-avatar-id="' + key + '"]').forEach(function (node) {
-            renderAvatarContent(node, url, node.getAttribute('data-initials') || '?');
-          });
-        }
-      });
-    });
-  }
-
-  function updateFormPhotoPreview() {
-    var preview = el('form-photo-preview');
-    var removeBtn = el('form-photo-remove-btn');
-    var btnLabel = el('form-photo-btn-label');
-    var meta = el('form-photo-meta');
-    if (!preview) return;
-    var initials = getInitials(el('form-first-name').value, el('form-last-name').value);
-    var editId = el('form-id').value;
-    var url = null;
-    if (state.formPhotoPreviewUrl) {
-      url = state.formPhotoPreviewUrl;
-      meta.textContent = state.formPhotoFile
-        ? state.formPhotoFile.name + ' (' + (state.formPhotoFile.size / 1024).toFixed(0) + ' KB)'
-        : 'JPG, PNG, or WebP · Max 2 MB';
-    } else if (!state.formPhotoRemoved && editId && state.formHadExistingPhoto && state.photoUrls[String(editId)]) {
-      url = state.photoUrls[String(editId)];
-      meta.textContent = 'Current profile photo · Max 2 MB to replace';
-    } else {
-      meta.textContent = 'JPG, PNG, or WebP · Max 2 MB';
-    }
-    renderAvatarContent(preview, url, initials);
-    var hasVisiblePhoto = Boolean(state.formPhotoFile || (!state.formPhotoRemoved && editId && state.formHadExistingPhoto));
-    preview.classList.toggle('app-avatar-clickable', Boolean(url));
-    preview.title = url ? 'Click to view full photo' : '';
-    if (removeBtn) removeBtn.hidden = !hasVisiblePhoto;
-    if (btnLabel) btnLabel.textContent = hasVisiblePhoto ? 'Change photo' : 'Choose photo';
-  }
-
-  async function openPhotoViewerForCandidate(candidate) {
-    if (!candidate || !candidate.hasPhoto) return;
-    var modal = el('photo-viewer-modal');
-    var titleEl = el('photo-viewer-title');
-    var dimsEl = el('photo-viewer-dims');
-    var statusEl = el('photo-viewer-status');
-    var imgEl = el('photo-viewer-img');
-
-    titleEl.textContent = (candidate.firstName + ' ' + candidate.lastName).trim() || 'Profile photo';
-    dimsEl.textContent = 'Loading full image...';
-    statusEl.textContent = 'Loading full-resolution photo...';
-    statusEl.hidden = false;
-    imgEl.hidden = true;
-    imgEl.removeAttribute('src');
-    modal.showModal();
-
-    var url = await ensureCandidatePhotoUrl(candidate.id, true);
-    if (!modal.open) return;
-    if (!url) {
-      dimsEl.textContent = 'Unavailable';
-      statusEl.textContent = 'Unable to load full-resolution photo.';
-      return;
-    }
-    imgEl.onload = function () {
-      dimsEl.textContent = imgEl.naturalWidth + ' × ' + imgEl.naturalHeight + ' px';
-      statusEl.hidden = true;
-      imgEl.hidden = false;
-    };
-    imgEl.onerror = function () {
-      dimsEl.textContent = 'Unavailable';
-      statusEl.textContent = 'Unable to display photo.';
-      statusEl.hidden = false;
-      imgEl.hidden = true;
-    };
-    imgEl.alt = titleEl.textContent + ' profile photo';
-    imgEl.src = url;
-  }
-
-  function openPhotoViewerFromUrl(title, url) {
-    if (!url) return;
-    var modal = el('photo-viewer-modal');
-    var titleEl = el('photo-viewer-title');
-    var dimsEl = el('photo-viewer-dims');
-    var statusEl = el('photo-viewer-status');
-    var imgEl = el('photo-viewer-img');
-
-    titleEl.textContent = title || 'Profile photo';
-    dimsEl.textContent = 'Loading full image...';
-    statusEl.hidden = true;
-    imgEl.hidden = true;
-    imgEl.onload = function () {
-      dimsEl.textContent = imgEl.naturalWidth + ' × ' + imgEl.naturalHeight + ' px';
-      imgEl.hidden = false;
-    };
-    imgEl.alt = titleEl.textContent + ' profile photo';
-    imgEl.src = url;
-    modal.showModal();
-  }
-
-  async function uploadCandidatePhoto(candidateId, file) {
-    var fd = new FormData();
-    fd.append('file', file);
-    await apiFetch('/api/v1/candidates/' + candidateId + '/photo', {
-      method: 'PUT',
-      body: fd
-    });
-    revokePhotoUrl(candidateId);
-    var url = await ensureCandidatePhotoUrl(candidateId, true);
-    applyPhotoToDom(candidateId, url);
-    return url;
-  }
-
-  async function removeCandidatePhoto(candidateId) {
-    await apiFetch('/api/v1/candidates/' + candidateId + '/photo', {
-      method: 'DELETE'
-    });
-    revokePhotoUrl(candidateId);
-    applyPhotoToDom(candidateId, null);
   }
 
   function formatDate(iso) {
@@ -930,6 +673,8 @@
     state.roles = [];
     clearAllPhotoUrls();
     clearFormPhotoPreviewUrl();
+    state.selectedIds.clear();
+    syncBulkBar();
     stopCsvPolling();
     try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
   }
@@ -983,6 +728,31 @@
   }
 
   /* ---------------- VIEW ROUTING ---------------- */
+  var LIST_ROUTE = '/candidates/list';
+
+  function detailsRoute(id) {
+    return '/candidates/' + encodeURIComponent(String(id)) + '/details';
+  }
+
+  function parseRoute(pathname) {
+    var path = (pathname || window.location.pathname || '/').replace(/\/+$/, '') || '/';
+    var detailsMatch = path.match(/^\/candidates\/(\d+)\/details$/);
+    if (detailsMatch) {
+      return { view: 'details', id: Number(detailsMatch[1]) };
+    }
+    return { view: 'list' };
+  }
+
+  function navigateTo(path, replace) {
+    if (!window.history || typeof window.history.pushState !== 'function') return;
+    if (window.location.pathname === path) return;
+    if (replace) {
+      window.history.replaceState({}, '', path);
+    } else {
+      window.history.pushState({}, '', path);
+    }
+  }
+
   function showLoginView(message) {
     el('view-login').hidden = false;
     el('app-shell').hidden = true;
@@ -995,24 +765,36 @@
     }
   }
 
-  function showDirectoryView() {
+  function showDirectoryView(skipPush, replace) {
     el('view-login').hidden = true;
     el('app-shell').hidden = false;
     el('view-list').hidden = false;
     el('view-details').hidden = true;
-    el('nav-directory').classList.add('is-active');
-    el('nav-details').classList.remove('is-active');
     applyRoleUi();
+    if (!skipPush) {
+      navigateTo(LIST_ROUTE, replace);
+    }
   }
 
-  function showDetailsView() {
+  function showDetailsView(id, skipPush, replace) {
     el('view-login').hidden = true;
     el('app-shell').hidden = false;
     el('view-list').hidden = true;
     el('view-details').hidden = false;
-    el('nav-directory').classList.remove('is-active');
-    el('nav-details').classList.add('is-active');
     applyRoleUi();
+    if (!skipPush && id != null) {
+      navigateTo(detailsRoute(id), replace);
+    }
+  }
+
+  async function applyCurrentRoute(replace) {
+    var route = parseRoute(window.location.pathname);
+    if (route.view === 'details') {
+      await openCandidateDetails(route.id, false, { replace: replace, fallbackToArchived: true });
+    } else {
+      showDirectoryView(false, replace);
+      await loadCandidates();
+    }
   }
 
   function applyRoleUi() {
@@ -1241,17 +1023,63 @@
     }
   }
 
+  function clearSelection() {
+    state.selectedIds.clear();
+    syncBulkBar();
+    document.querySelectorAll('#candidate-tbody tr.is-selected').forEach(function (tr) {
+      tr.classList.remove('is-selected');
+    });
+    document.querySelectorAll('#candidate-tbody input[data-select-id]').forEach(function (cb) {
+      cb.checked = false;
+    });
+  }
+
+  function syncBulkBar() {
+    var showCols = isHrOrAdmin();
+    var selectAllTh = el('select-all-th');
+    if (selectAllTh) selectAllTh.hidden = !showCols;
+
+    var bar = el('bulk-action-bar');
+    if (!bar) return;
+    var count = state.selectedIds.size;
+    var showBar = showCols && count > 0;
+    bar.hidden = !showBar;
+    if (showBar) {
+      el('bulk-selected-count').textContent = count + ' selected';
+      var isArchivedView = el('archive-filter').value === 'archived';
+      el('bulk-delete-btn').hidden = isArchivedView;
+      el('bulk-restore-btn').hidden = !isArchivedView;
+    }
+
+    var selectAllCb = el('select-all-checkbox');
+    if (selectAllCb) {
+      var visibleIds = state.candidates.map(function (c) { return c.id; });
+      var selectedVisible = visibleIds.filter(function (id) { return state.selectedIds.has(id); }).length;
+      selectAllCb.disabled = visibleIds.length === 0;
+      selectAllCb.checked = visibleIds.length > 0 && selectedVisible === visibleIds.length;
+      selectAllCb.indeterminate = selectedVisible > 0 && selectedVisible < visibleIds.length;
+    }
+  }
+
   function renderCandidateTable() {
     var tbody = el('candidate-tbody');
+    var showSelect = isHrOrAdmin();
+    var colSpan = showSelect ? 10 : 9;
+    var visibleSet = new Set(state.candidates.map(function (c) { return c.id; }));
+    Array.from(state.selectedIds).forEach(function (id) {
+      if (!visibleSet.has(id)) state.selectedIds.delete(id);
+    });
     if (state.candidates.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-32px">No candidates match the current search or filters.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="' + colSpan + '" class="text-center text-muted py-32px">No candidates match the current search or filters.</td></tr>';
+      syncBulkBar();
       return;
     }
 
     tbody.innerHTML = state.candidates.map(function (c) {
       var fullName = escapeHtml(c.firstName + ' ' + c.lastName);
+      var isSelected = showSelect && state.selectedIds.has(c.id);
       var archivedChip = c.archived
-        ? ' <span class="app-badge bg-tertiary-container text-on-tertiary-container">Archived</span>'
+        ? ' <span class="app-badge bg-tertiary-container text-on-tertiary-container">Deleted</span>'
         : '';
       var deptText = c.currentDepartment
         ? '<span class="app-badge bg-surface-container text-muted border-1px border-outline-variant">' + escapeHtml(c.currentDepartment.name) + '</span>'
@@ -1272,7 +1100,7 @@
       var archiveBtn = isHrOrAdmin()
         ? (c.archived
           ? '<button type="button" data-action="restore" data-id="' + c.id + '" class="app-btn app-btn-soft app-btn-sm">Restore</button>'
-          : '<button type="button" data-action="archive" data-id="' + c.id + '" class="app-btn app-btn-danger-outline app-btn-sm">Archive</button>')
+          : '<button type="button" data-action="archive" data-id="' + c.id + '" class="app-btn app-btn-danger-outline app-btn-sm">Delete</button>')
         : '';
 
       var initials = escapeHtml(getInitials(c.firstName, c.lastName));
@@ -1285,7 +1113,15 @@
         ? '<span class="app-avatar app-avatar-sm app-avatar-clickable" data-avatar-id="' + c.id + '" data-initials="' + initials + '" title="Click to view full photo" aria-hidden="true">'
         : '<span class="app-avatar app-avatar-sm" data-avatar-id="' + c.id + '" data-initials="' + initials + '" aria-hidden="true">';
 
-      return '<tr>' +
+      var selectCell = showSelect
+        ? '<td class="col-select"><input type="checkbox" data-select-id="' + c.id + '" aria-label="Select ' + fullName + '" class="app-checkbox"' + (isSelected ? ' checked' : '') + '></td>'
+        : '';
+      var rowOpen = isSelected
+        ? '<tr class="app-row-clickable is-selected" data-row-id="' + c.id + '">'
+        : '<tr class="app-row-clickable" data-row-id="' + c.id + '">';
+
+      return rowOpen +
+        selectCell +
         '<td class="font-mono fs-12px text-muted tabular-nums whitespace-nowrap">' + formatCandidateId(c.id) + '</td>' +
         '<td>' +
           '<div class="d-flex items-center gap-12px">' +
@@ -1307,12 +1143,12 @@
         '<td class="font-mono fs-12px text-muted tabular-nums whitespace-nowrap">' + formatDate(c.updatedAt) + '</td>' +
         '<td class="text-right">' +
           '<div class="d-inline-flex items-center justify-end gap-6px">' +
-            '<button type="button" data-action="details" data-id="' + c.id + '" class="app-btn app-btn-soft app-btn-sm">Details</button>' +
             editBtn + archiveBtn +
           '</div>' +
         '</td>' +
       '</tr>';
     }).join('');
+    syncBulkBar();
     hydrateCandidatePhotos(state.candidates);
   }
 
@@ -1347,14 +1183,24 @@
   }
 
   /* ---------------- CANDIDATE DETAILS ---------------- */
-  async function openCandidateDetails(id, includeArchived) {
-    showDetailsView();
+  async function openCandidateDetails(id, includeArchived, opts) {
+    var options = opts || {};
+    showDetailsView(id, options.skipPush, options.replace);
     el('detail-name').textContent = 'Loading...';
     el('whereabouts-content').textContent = 'Loading...';
     el('compensation-content').textContent = 'Loading...';
 
     try {
-      var candidate = await apiFetch('/api/v1/candidates/' + id + (includeArchived ? '?includeArchived=true' : ''));
+      var candidate;
+      try {
+        candidate = await apiFetch('/api/v1/candidates/' + id + (includeArchived ? '?includeArchived=true' : ''));
+      } catch (firstErr) {
+        if (options.fallbackToArchived && !includeArchived && firstErr.status === 404) {
+          candidate = await apiFetch('/api/v1/candidates/' + id + '?includeArchived=true');
+        } else {
+          throw firstErr;
+        }
+      }
       state.selectedCandidate = candidate;
       renderCandidateCoreDetails(candidate);
 
@@ -1491,9 +1337,11 @@
     el('open-compensation-btn').hidden = !isHrOrAdmin();
 
     var archiveBtn = el('detail-archive-btn');
+    var archiveIcon = el('detail-archive-icon');
     if (isHrOrAdmin()) {
       archiveBtn.hidden = false;
-      el('detail-archive-label').textContent = c.archived ? 'Restore' : 'Archive';
+      el('detail-archive-label').textContent = c.archived ? 'Restore' : 'Delete';
+      if (archiveIcon) archiveIcon.textContent = c.archived ? 'restore_from_trash' : 'delete';
       archiveBtn.className = c.archived ? 'app-btn app-btn-soft' : 'app-btn app-btn-danger-outline';
     } else {
       archiveBtn.hidden = true;
@@ -1532,6 +1380,7 @@
         '<td class="fs-12px text-muted">' + escapeHtml(h.notes || '—') + '</td>' +
       '</tr>';
     }).join('');
+    syncBulkBar();
     hydrateCandidatePhotos(state.candidates);
   }
 
@@ -1716,11 +1565,82 @@
 
   async function archiveCandidate(c) {
     await apiFetch('/api/v1/candidates/' + c.id, { method: 'DELETE' });
-    showToast(c.firstName + ' ' + c.lastName + ' archived.', 'success');
+    state.selectedIds.delete(c.id);
+    showToast(c.firstName + ' ' + c.lastName + ' deleted.', 'success');
     if (!el('view-details').hidden) {
       showDirectoryView();
     }
     await loadCandidates();
+  }
+
+  async function bulkDeleteCandidates(ids) {
+    var results = await Promise.allSettled(ids.map(function (id) {
+      return apiFetch('/api/v1/candidates/' + id, { method: 'DELETE' });
+    }));
+    var ok = 0;
+    var failed = 0;
+    results.forEach(function (r, idx) {
+      if (r.status === 'fulfilled') {
+        ok++;
+        state.selectedIds.delete(ids[idx]);
+      } else {
+        failed++;
+      }
+    });
+    if (failed === 0) {
+      showToast(ok + (ok === 1 ? ' candidate deleted.' : ' candidates deleted.'), 'success');
+    } else {
+      showToast('Deleted ' + ok + ', failed ' + failed + '.', 'error');
+    }
+    await loadCandidates();
+  }
+
+  async function bulkRestoreCandidates(ids) {
+    var results = await Promise.allSettled(ids.map(function (id) {
+      return apiFetch('/api/v1/candidates/' + id + '/restore', { method: 'POST' });
+    }));
+    var ok = 0;
+    var failed = 0;
+    results.forEach(function (r, idx) {
+      if (r.status === 'fulfilled') {
+        ok++;
+        state.selectedIds.delete(ids[idx]);
+      } else {
+        failed++;
+      }
+    });
+    if (failed === 0) {
+      showToast(ok + (ok === 1 ? ' candidate restored.' : ' candidates restored.'), 'success');
+    } else {
+      showToast('Restored ' + ok + ', failed ' + failed + '.', 'error');
+    }
+    await loadCandidates();
+  }
+
+  async function downloadCsvWithParams(params, filename) {
+    var res = await fetch('/api/v1/candidates/export?' + params.toString(), {
+      headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
+    });
+    if (res.status === 401) {
+      clearSession();
+      showLoginView('Your session expired. Please sign in again.');
+      return;
+    }
+    if (!res.ok) {
+      var errText = await res.text();
+      var errData = null;
+      try { errData = JSON.parse(errText); } catch (e) {}
+      throw new Error(formatApiError(errData, 'Export failed (' + res.status + ')'));
+    }
+    var blob = await res.blob();
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   }
 
   async function restoreCandidate(c) {
@@ -1837,8 +1757,10 @@
         state.username = res.username || username;
         state.roles = Array.isArray(res.roles) ? res.roles : [];
         saveSession();
-        showDirectoryView();
-        await Promise.all([loadDepartments(), loadSkillsCatalog(), loadCandidates()]);
+        var nextPath = state.pendingRoute || LIST_ROUTE;
+        state.pendingRoute = null;
+        navigateTo(nextPath, true);
+        await Promise.all([loadDepartments(), loadSkillsCatalog(), applyCurrentRoute(true)]);
       } catch (err) {
         el('login-error-text').textContent = err.message || 'Invalid credentials.';
         errBox.hidden = false;
@@ -1851,23 +1773,26 @@
     // Navigation & sign out
     el('sign-out-btn').addEventListener('click', function () {
       clearSession();
+      state.pendingRoute = null;
+      navigateTo('/', true);
       showLoginView();
     });
     el('brand-home').addEventListener('click', function (e) {
       e.preventDefault();
       showDirectoryView();
+      loadCandidates();
     });
-    el('nav-directory').addEventListener('click', showDirectoryView);
-    el('nav-details').addEventListener('click', function () {
-      if (state.selectedCandidate) {
-        openCandidateDetails(state.selectedCandidate.id, state.selectedCandidate.archived);
-      } else if (state.candidates.length > 0) {
-        openCandidateDetails(state.candidates[0].id, state.candidates[0].archived);
-      } else {
-        showToast('Select a candidate from the directory first.');
+    el('back-to-list-btn').addEventListener('click', function () {
+      showDirectoryView();
+      loadCandidates();
+    });
+    window.addEventListener('popstate', function () {
+      if (!state.token) {
+        showLoginView();
+        return;
       }
+      applyCurrentRoute(true);
     });
-    el('back-to-list-btn').addEventListener('click', showDirectoryView);
 
     // Search, filters, pagination
     el('search-input').addEventListener('input', function () {
@@ -1978,33 +1903,125 @@
     });
     el('list-retry-btn').addEventListener('click', loadCandidates);
 
+    el('select-all-checkbox').addEventListener('change', function (e) {
+      var checked = e.target.checked;
+      state.candidates.forEach(function (c) {
+        if (checked) state.selectedIds.add(c.id);
+        else state.selectedIds.delete(c.id);
+      });
+      document.querySelectorAll('#candidate-tbody input[data-select-id]').forEach(function (cb) {
+        cb.checked = checked;
+        var row = cb.closest('tr');
+        if (row) row.classList.toggle('is-selected', checked);
+      });
+      syncBulkBar();
+    });
+
+    el('bulk-clear-btn').addEventListener('click', clearSelection);
+
+    el('bulk-delete-btn').addEventListener('click', function () {
+      var ids = Array.from(state.selectedIds);
+      if (ids.length === 0) return;
+      openConfirm(
+        'Delete ' + ids.length + (ids.length === 1 ? ' candidate?' : ' candidates?'),
+        'Delete the selected ' + ids.length + (ids.length === 1 ? ' record' : ' records') + '? Deleted candidates are hidden from active searches and can be restored by HR / Admin.',
+        'Delete',
+        true,
+        function () { return bulkDeleteCandidates(ids); }
+      );
+    });
+
+    el('bulk-restore-btn').addEventListener('click', function () {
+      var ids = Array.from(state.selectedIds);
+      if (ids.length === 0) return;
+      openConfirm(
+        'Restore ' + ids.length + (ids.length === 1 ? ' candidate?' : ' candidates?'),
+        'Restore the selected ' + ids.length + (ids.length === 1 ? ' record' : ' records') + ' back to the active directory?',
+        'Restore',
+        false,
+        function () { return bulkRestoreCandidates(ids); }
+      );
+    });
+
+    el('bulk-export-btn').addEventListener('click', function () {
+      var ids = Array.from(state.selectedIds);
+      if (ids.length === 0) return;
+      openConfirm(
+        'Export ' + ids.length + ' selected as CSV?',
+        'This will download the ' + ids.length + ' selected candidate record(s) as a UTF-8 CSV file. The exported file may contain candidate contact details.',
+        'Download CSV',
+        false,
+        async function () {
+          var btn = el('bulk-export-btn');
+          btn.disabled = true;
+          try {
+            var filters = [{ filterBy: 'id', operation: 'IN', value: ids }];
+            if (el('archive-filter').value === 'archived') {
+              filters.push({ filterBy: 'archived', operation: '=', value: true });
+            }
+            var params = new URLSearchParams();
+            params.set('filterBy', JSON.stringify(filters));
+            params.set('sortBy', state.sortBy);
+            params.set('sortDir', state.sortDir);
+            await downloadCsvWithParams(params, 'candidates-selected-' + new Date().toISOString().slice(0, 10) + '.csv');
+            showToast('Exported ' + ids.length + ' selected candidate(s).', 'success');
+          } finally {
+            btn.disabled = false;
+          }
+        }
+      );
+    });
+
     // Table actions
     el('candidate-tbody').addEventListener('click', function (e) {
+      var cb = e.target.closest('input[data-select-id]');
+      if (cb) {
+        var selectId = Number(cb.getAttribute('data-select-id'));
+        if (cb.checked) state.selectedIds.add(selectId);
+        else state.selectedIds.delete(selectId);
+        var row = cb.closest('tr');
+        if (row) row.classList.toggle('is-selected', cb.checked);
+        syncBulkBar();
+        return;
+      }
+      if (e.target.closest('td.col-select')) {
+        return;
+      }
       var avatar = e.target.closest('[data-avatar-id]');
       if (avatar) {
         var avatarCandId = Number(avatar.getAttribute('data-avatar-id'));
         var avatarCand = state.candidates.find(function (c) { return c.id === avatarCandId; });
         if (avatarCand && avatarCand.hasPhoto) {
           openPhotoViewerForCandidate(avatarCand);
+          return;
+        }
+      }
+      var btn = e.target.closest('button[data-action]');
+      if (!btn) {
+        var tr = e.target.closest('tr[data-row-id]');
+        if (!tr) return;
+        // Let users drag-select text inside rows without accidentally navigating.
+        var sel = window.getSelection && window.getSelection();
+        if (sel && sel.toString().length > 0) return;
+        var rowId = Number(tr.getAttribute('data-row-id'));
+        var rowCandidate = state.candidates.find(function (c) { return c.id === rowId; });
+        if (rowCandidate) {
+          openCandidateDetails(rowCandidate.id, rowCandidate.archived);
         }
         return;
       }
-      var btn = e.target.closest('button[data-action]');
-      if (!btn) return;
       var action = btn.getAttribute('data-action');
       var id = Number(btn.getAttribute('data-id'));
       var candidate = state.candidates.find(function (c) { return c.id === id; });
       if (!candidate) return;
 
-      if (action === 'details') {
-        openCandidateDetails(candidate.id, candidate.archived);
-      } else if (action === 'edit') {
+      if (action === 'edit') {
         openCandidateDrawer(candidate);
       } else if (action === 'archive') {
         openConfirm(
-          'Archive candidate?',
-          'Archive ' + candidate.firstName + ' ' + candidate.lastName + ' (' + formatCandidateId(candidate.id) + ')? Archived candidates are hidden from active searches and can be restored by HR / Admin.',
-          'Archive',
+          'Delete candidate?',
+          'Delete ' + candidate.firstName + ' ' + candidate.lastName + ' (' + formatCandidateId(candidate.id) + ')? Deleted candidates are hidden from active searches and can be restored by HR / Admin.',
+          'Delete',
           true,
           function () { return archiveCandidate(candidate); }
         );
@@ -2227,7 +2244,7 @@
       if (c.archived) {
         openConfirm('Restore candidate?', 'Restore ' + c.firstName + ' ' + c.lastName + ' to the active directory?', 'Restore', false, function () { return restoreCandidate(c); });
       } else {
-        openConfirm('Archive candidate?', 'Archive ' + c.firstName + ' ' + c.lastName + '? It can be restored later.', 'Archive', true, function () { return archiveCandidate(c); });
+        openConfirm('Delete candidate?', 'Delete ' + c.firstName + ' ' + c.lastName + '? Deleted candidates can be restored later by HR / Admin.', 'Delete', true, function () { return archiveCandidate(c); });
       }
     });
 
@@ -2385,30 +2402,7 @@
           btn.disabled = true;
           try {
             var params = buildFilterParams();
-
-            var res = await fetch('/api/v1/candidates/export?' + params.toString(), {
-              headers: state.token ? { 'Authorization': 'Bearer ' + state.token } : {}
-            });
-            if (res.status === 401) {
-              clearSession();
-              showLoginView('Your session expired. Please sign in again.');
-              return;
-            }
-            if (!res.ok) {
-              var errText = await res.text();
-              var errData = null;
-              try { errData = JSON.parse(errText); } catch (e) {}
-              throw new Error(formatApiError(errData, 'Export failed (' + res.status + ')'));
-            }
-            var blob = await res.blob();
-            var url = URL.createObjectURL(blob);
-            var a = document.createElement('a');
-            a.href = url;
-            a.download = 'candidates-' + new Date().toISOString().slice(0, 10) + '.csv';
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            await downloadCsvWithParams(params, 'candidates-' + new Date().toISOString().slice(0, 10) + '.csv');
             showToast('Candidates exported to CSV.', 'success');
           } finally {
             btn.disabled = false;
@@ -2475,9 +2469,10 @@
   renderFilterChips();
   syncSortUi();
   if (restoreSession()) {
-    showDirectoryView();
-    Promise.all([loadDepartments(), loadSkillsCatalog(), loadCandidates()]);
+    Promise.all([loadDepartments(), loadSkillsCatalog(), applyCurrentRoute(true)]);
   } else {
+    var initialRoute = parseRoute(window.location.pathname);
+    state.pendingRoute = initialRoute.view === 'details' ? detailsRoute(initialRoute.id) : LIST_ROUTE;
     showLoginView();
   }
 })();

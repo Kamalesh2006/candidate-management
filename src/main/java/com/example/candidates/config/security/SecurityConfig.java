@@ -65,7 +65,9 @@ public class SecurityConfig {
                                 "/index.html",
                                 "/styles.css",
                                 "/app.js",
-                                "/favicon.ico"
+                                "/favicon.ico",
+                                "/candidates/list",
+                                "/candidates/*/details"
                         ).permitAll()
                         .requestMatchers(
                                 "/actuator/health",
