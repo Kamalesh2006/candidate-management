@@ -37,6 +37,8 @@ logging:
 app:
   env: DEV
   security:
+    jwt:
+      secret: ${JWT_SECRET:dev-only-jwt-secret-change-me-in-production-32bytes}
     admin:
       password: ${APP_ADMIN_PASSWORD:admin123}
     hr:

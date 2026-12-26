@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class OpenApiConfig {
 
-    private static final String SECURITY_SCHEME_NAME = "basicAuth";
+    private static final String SECURITY_SCHEME_NAME = "bearerAuth";
 
     @Bean
     public OpenAPI candidateManagementOpenApi() {
@@ -21,12 +21,13 @@ public class OpenApiConfig {
                         .title("Candidate Management API")
                         .version("v1")
                         .description("REST API for managing segregated candidate profiles, whereabouts, compensation, "
-                                + "departments, transfer history, and skills with role-based access control.")
+                                + "departments, transfer history, and skills with stateless JWT Bearer RBAC.")
                         .contact(new Contact().name("Candidate Management Team")))
                 .addSecurityItem(new SecurityRequirement().addList(SECURITY_SCHEME_NAME))
                 .components(new Components()
                         .addSecuritySchemes(SECURITY_SCHEME_NAME, new SecurityScheme()
                                 .type(SecurityScheme.Type.HTTP)
-                                .scheme("basic")));
+                                .scheme("bearer")
+                                .bearerFormat("JWT")));
     }
 }

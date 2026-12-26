@@ -17,7 +17,7 @@ This document explains what is **already built in** for large growth and the **i
 | **Read Caching** | Distributed **Redis** cache (`skills`, `departments`, `candidates` by ID, `departmentHistory` by candidate ID) via `RedisCacheConfig` (`RedisCacheManager`, typed JSON serializers, non-blocking `SCAN` clears, `transactionAware()`, graceful MySQL fallback) | Globally consistent evictions across multiple app instances with zero rollback pollution and zero JVM heap bloat. `whereabouts`, `compensation`, and dynamic search are strictly uncached (`disableCreateOnMissingCache()`). |
 | **Write & Pool Efficiency** | HikariCP pooling (externalized size/idle vars), `open-in-view: false`, Hibernate `jdbc.batch_size: 50`, `order_inserts`/`order_updates` | Releases DB connections immediately after transactions and reduces round trips for bulk skill inserts. |
 | **Abuse & Query Guardrails** | `MAX_PAGE_SIZE = 100`, `MAX_QUERY_LENGTH = 100`, `MAX_SKILL_FILTERS = 10`, whitelisted sort fields | Stops accidental or malicious queries from exhausting CPU, memory, or DB connections. |
-| **Horizontal Readiness** | Stateless REST service, JSON response compression, graceful shutdown (`20s` drain window) | Any number of app instances can run behind a load balancer and roll out without dropping in-flight requests. |
+| **Horizontal Readiness** | Stateless JWT Bearer auth (`POST /api/v1/auth/token`, HS256 via Nimbus — BCrypt only at login, zero sessions), JSON response compression, graceful shutdown (`20s` drain window) | Any number of app instances sharing `JWT_SECRET` can run behind a load balancer without session stickiness or per-request BCrypt CPU saturation. |
 
 ---
 

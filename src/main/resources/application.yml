@@ -142,3 +142,7 @@ app:
     candidates-ttl: ${CACHE_CANDIDATES_TTL:5m}
     department-history-ttl: ${CACHE_DEPT_HISTORY_TTL:10m}
     catalog-ttl: ${CACHE_CATALOG_TTL:1h}
+  security:
+    jwt:
+      issuer: ${JWT_ISSUER:candidate-management}
+      expiration: ${JWT_EXPIRATION:1h}

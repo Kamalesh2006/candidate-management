@@ -42,16 +42,35 @@ class EnvironmentProfileTest {
 
     @Test
     void productionValidatorRejectsMissingWeakAndDemoPasswords() {
+        String validJwtSecret = "A-Very-Strong-Prod-Jwt-Secret-Key-At-Least-32-Chars!";
+
         ProductionSecurityValidator missingDb = new ProductionSecurityValidator(
-                "candidate_app", "",
+                "candidate_app", "", validJwtSecret,
                 "StrongAdmin!234", "StrongHr!23456", "StrongRecruit!23", "StrongInterv!234"
         );
         assertThatThrownBy(missingDb::afterPropertiesSet)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("DB_PASSWORD");
 
+        ProductionSecurityValidator missingJwt = new ProductionSecurityValidator(
+                "candidate_app", "StrongDbPass!987", "",
+                "StrongAdmin!234", "StrongHr!23456", "StrongRecruit!23", "StrongInterv!234"
+        );
+        assertThatThrownBy(missingJwt::afterPropertiesSet)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JWT_SECRET");
+
+        ProductionSecurityValidator shortJwt = new ProductionSecurityValidator(
+                "candidate_app", "StrongDbPass!987", "too-short-jwt-secret",
+                "StrongAdmin!234", "StrongHr!23456", "StrongRecruit!23", "StrongInterv!234"
+        );
+        assertThatThrownBy(shortJwt::afterPropertiesSet)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JWT_SECRET")
+                .hasMessageContaining("at least 32");
+
         ProductionSecurityValidator demoRole = new ProductionSecurityValidator(
-                "candidate_app", "StrongDbPass!987",
+                "candidate_app", "StrongDbPass!987", validJwtSecret,
                 "admin123", "StrongHr!23456", "StrongRecruit!23", "StrongInterv!234"
         );
         assertThatThrownBy(demoRole::afterPropertiesSet)
@@ -60,7 +79,7 @@ class EnvironmentProfileTest {
                 .hasMessageContaining("demo");
 
         ProductionSecurityValidator tooShort = new ProductionSecurityValidator(
-                "candidate_app", "StrongDbPass!987",
+                "candidate_app", "StrongDbPass!987", validJwtSecret,
                 "StrongAdmin!234", "short", "StrongRecruit!23", "StrongInterv!234"
         );
         assertThatThrownBy(tooShort::afterPropertiesSet)
@@ -68,7 +87,7 @@ class EnvironmentProfileTest {
                 .hasMessageContaining("at least 12");
 
         ProductionSecurityValidator valid = new ProductionSecurityValidator(
-                "candidate_app", "StrongDbPass!987",
+                "candidate_app", "StrongDbPass!987", validJwtSecret,
                 "StrongAdmin!234", "StrongHr!23456", "StrongRecruit!23", "StrongInterv!234"
         );
         assertThatCode(valid::afterPropertiesSet).doesNotThrowAnyException();

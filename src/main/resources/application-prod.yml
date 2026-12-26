@@ -39,6 +39,8 @@ logging:
 app:
   env: PRODUCTION
   security:
+    jwt:
+      secret: ${JWT_SECRET:}
     admin:
       password: ${APP_ADMIN_PASSWORD:}
     hr:

@@ -35,6 +35,8 @@ app:
   cleanup:
     enabled: false
   security:
+    jwt:
+      secret: ${JWT_SECRET:test-only-jwt-secret-key-for-automated-tests-32bytes}
     admin:
       password: ${APP_ADMIN_PASSWORD:test-admin-pw}
     hr:

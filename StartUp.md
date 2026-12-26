@@ -104,6 +104,17 @@ export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 > export ELASTICSEARCH_URIS=http://localhost:9200
 > ```
 
+### Stateless JWT Authentication
+Exchange configured credentials (`admin`, `hr`, `recruiter`, `interviewer`) **once** for a signed HS256 Bearer token:
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/token \
+  -H "Content-Type: application/json" \
+  -d '{"username":"hr","password":"hr123"}' | jq -r '.accessToken')
+
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/candidates
+```
+*(In `PRODUCTION`, set a strong `JWT_SECRET` of at least 32 characters; startup fails fast if missing or set to a dev default.)*
+
 > **Optional Kafka via Docker (single-node KRaft, no ZooKeeper):**
 > ```bash
 > docker run --name candidate-kafka -d -p 9092:9092 apache/kafka:3.9.0
