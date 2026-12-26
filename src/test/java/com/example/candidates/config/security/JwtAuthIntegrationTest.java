@@ -1,5 +1,6 @@
 package com.example.candidates.config.security;
 
+import com.example.candidates.repository.candidate.CandidateRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +32,9 @@ class JwtAuthIntegrationTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private CandidateRepository candidateRepository;
+
     @Test
     void loginWithConfiguredCredentialsIssuesBearerTokenAndEnforcesRbac() throws Exception {
         String hrToken = login("hr", "test-hr-pw", "ROLE_HR");
@@ -40,7 +44,7 @@ class JwtAuthIntegrationTest {
                         .header("Authorization", "Bearer " + hrToken))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(post("/api/v1/candidates")
+        MvcResult created = mockMvc.perform(post("/api/v1/candidates")
                         .header("Authorization", "Bearer " + hrToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -52,23 +56,28 @@ class JwtAuthIntegrationTest {
                                   "skills": ["Java"]
                                 }
                                 """.formatted(UUID.randomUUID())))
-                .andExpect(status().isCreated());
-
-        // Interviewer bearer token carries only ROLE_INTERVIEWER -> forbidden to create.
-        String interviewerToken = login("interviewer", "test-interviewer-pw", "ROLE_INTERVIEWER");
-        mockMvc.perform(post("/api/v1/candidates")
-                        .header("Authorization", "Bearer " + interviewerToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "firstName": "Blocked",
-                                  "lastName": "User",
-                                  "email": "blocked-%s@example.com",
-                                  "yearsExperience": 2.0,
-                                  "skills": ["Java"]
-                                }
-                                """.formatted(UUID.randomUUID())))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isCreated())
+                .andReturn();
+        long createdId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asLong();
+        try {
+            // Interviewer bearer token carries only ROLE_INTERVIEWER -> forbidden to create.
+            String interviewerToken = login("interviewer", "test-interviewer-pw", "ROLE_INTERVIEWER");
+            mockMvc.perform(post("/api/v1/candidates")
+                            .header("Authorization", "Bearer " + interviewerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "firstName": "Blocked",
+                                      "lastName": "User",
+                                      "email": "blocked-%s@example.com",
+                                      "yearsExperience": 2.0,
+                                      "skills": ["Java"]
+                                    }
+                                    """.formatted(UUID.randomUUID())))
+                    .andExpect(status().isForbidden());
+        } finally {
+            candidateRepository.deleteById(createdId);
+        }
     }
 
     @Test
