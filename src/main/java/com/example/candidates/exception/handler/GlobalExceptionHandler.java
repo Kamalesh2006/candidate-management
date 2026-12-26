@@ -29,6 +29,7 @@ import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import com.example.candidates.exception.domain.DuplicateResourceException;
+import com.example.candidates.exception.domain.IdempotencyConflictException;
 import com.example.candidates.exception.domain.InvalidRequestException;
 import com.example.candidates.exception.domain.RequestValidationException;
 import com.example.candidates.exception.domain.ResourceNotFoundException;
@@ -104,6 +105,20 @@ public class GlobalExceptionHandler {
                 ex,
                 request
         );
+    }
+
+    @ExceptionHandler(IdempotencyConflictException.class)
+    public ResponseEntity<ApiErrorResponse> handleIdempotencyConflict(
+            IdempotencyConflictException ex,
+            HttpServletRequest request
+    ) {
+        ResponseEntity<ApiErrorResponse> response = respond(ex.getStatus(), ex.getTitle(), ex.getMessage(), ex, request);
+        if (ex.getRetryAfterSeconds() != null) {
+            return ResponseEntity.status(ex.getStatus())
+                    .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
+                    .body(response.getBody());
+        }
+        return response;
     }
 
     @ExceptionHandler(DuplicateResourceException.class)

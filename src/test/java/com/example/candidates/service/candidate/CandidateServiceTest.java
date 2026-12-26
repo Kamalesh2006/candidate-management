@@ -6,6 +6,7 @@ import com.example.candidates.domain.department.Department;
 import com.example.candidates.domain.skill.Skill;
 import com.example.candidates.dto.candidate.CandidateRequest;
 import com.example.candidates.dto.candidate.CandidateResponse;
+import com.example.candidates.dto.event.CandidateEventType;
 import com.example.candidates.dto.filter.CandidateSearchCriteria;
 import com.example.candidates.dto.filter.FilterCondition;
 import com.example.candidates.dto.filter.FilterOperator;
@@ -17,6 +18,7 @@ import com.example.candidates.repository.department.CandidateDepartmentHistoryRe
 import com.example.candidates.repository.candidate.CandidateRepository;
 import com.example.candidates.repository.department.DepartmentRepository;
 import com.example.candidates.repository.skill.SkillRepository;
+import com.example.candidates.service.messaging.OutboxService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,6 +64,9 @@ class CandidateServiceTest {
     @Mock
     private CandidateDepartmentHistoryRepository departmentHistoryRepository;
 
+    @Mock
+    private OutboxService outboxService;
+
     private CandidateService candidateService;
 
     @BeforeEach
@@ -71,7 +76,8 @@ class CandidateServiceTest {
                 skillRepository,
                 departmentRepository,
                 departmentHistoryRepository,
-                new NoOpCacheManager()
+                new NoOpCacheManager(),
+                outboxService
         );
         authenticateAs("ROLE_HR");
     }
@@ -121,6 +127,7 @@ class CandidateServiceTest {
         assertThat(response.currentDepartment().code()).isEqualTo("ENG");
         assertThat(response.skills()).containsExactly("Java", "Spring Boot");
         verify(departmentHistoryRepository).save(any());
+        verify(outboxService).enqueueCandidateEvent(CandidateEventType.CANDIDATE_CREATED, null, true);
     }
 
     @Test
@@ -132,7 +139,8 @@ class CandidateServiceTest {
                 skillRepository,
                 departmentRepository,
                 departmentHistoryRepository,
-                cacheManager
+                cacheManager,
+                outboxService
         );
 
         CandidateRequest request = new CandidateRequest(

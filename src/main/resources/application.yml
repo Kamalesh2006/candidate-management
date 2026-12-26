@@ -46,6 +46,11 @@ spring:
       timeout: ${REDIS_TIMEOUT:2s}
       connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
 
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    listener:
+      auto-startup: ${app.kafka.enabled:false}
+
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -97,6 +102,25 @@ app:
     cron: ${CLEANUP_CRON:0 0 2 * * SUN}
     retention-days: ${CLEANUP_RETENTION_DAYS:30}
     batch-size: ${CLEANUP_BATCH_SIZE:100}
+  idempotency:
+    ttl: ${IDEMPOTENCY_TTL:24h}
+    cleanup-cron: ${IDEMPOTENCY_CLEANUP_CRON:0 15 * * * *}
+    cleanup-batch-size: ${IDEMPOTENCY_CLEANUP_BATCH_SIZE:200}
+  kafka:
+    enabled: ${KAFKA_ENABLED:false}
+    topics:
+      candidate-events: ${KAFKA_TOPIC_CANDIDATE_EVENTS:candidate.events}
+      candidate-events-dlt: ${KAFKA_TOPIC_CANDIDATE_EVENTS_DLT:candidate.events.dlt}
+      partitions: ${KAFKA_TOPIC_PARTITIONS:3}
+      replicas: ${KAFKA_TOPIC_REPLICAS:1}
+    outbox:
+      poll-delay-ms: ${KAFKA_OUTBOX_POLL_DELAY_MS:1000}
+      batch-size: ${KAFKA_OUTBOX_BATCH_SIZE:50}
+      max-attempts: ${KAFKA_OUTBOX_MAX_ATTEMPTS:5}
+      send-timeout-seconds: ${KAFKA_OUTBOX_SEND_TIMEOUT_SECONDS:5}
+    consumer:
+      retry-backoff-ms: ${KAFKA_CONSUMER_RETRY_BACKOFF_MS:500}
+      max-retries: ${KAFKA_CONSUMER_MAX_RETRIES:2}
   cache:
     key-prefix: ${REDIS_KEY_PREFIX:candidate-mgmt:}
     candidates-ttl: ${CACHE_CANDIDATES_TTL:5m}

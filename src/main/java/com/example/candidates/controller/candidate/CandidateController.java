@@ -10,6 +10,7 @@ import com.example.candidates.dto.common.CursorPageResponse;
 import com.example.candidates.dto.filter.FilterCondition;
 import com.example.candidates.dto.common.PageResponse;
 import com.example.candidates.service.candidate.CandidateService;
+import com.example.candidates.service.idempotency.IdempotencyService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,22 +42,61 @@ import java.util.Set;
 @Tag(name = "Candidates", description = "Create, view, update, archive, restore, search, and filter candidates")
 public class CandidateController {
 
-    private final CandidateService candidateService;
+    private static final String CREATE_CANDIDATE_ENDPOINT = "POST:/api/v1/candidates";
 
-    public CandidateController(CandidateService candidateService) {
+    private final CandidateService candidateService;
+    private final IdempotencyService idempotencyService;
+
+    public CandidateController(CandidateService candidateService, IdempotencyService idempotencyService) {
         this.candidateService = candidateService;
+        this.idempotencyService = idempotencyService;
     }
 
     @PostMapping("/candidates")
     @PreAuthorize("hasAnyRole('HR', 'ADMIN', 'RECRUITER')")
-    @Operation(summary = "Create a new candidate (HR / ADMIN / RECRUITER)")
-    public ResponseEntity<CandidateResponse> create(@Valid @RequestBody CandidateRequest request) {
-        CandidateResponse created = candidateService.create(request);
+    @Operation(
+            summary = "Create a new candidate (HR / ADMIN / RECRUITER)",
+            parameters = {
+                    @Parameter(
+                            name = IdempotencyService.HEADER_NAME,
+                            in = ParameterIn.HEADER,
+                            description = "Optional client-generated unique key (e.g. UUID) so retries after network "
+                                    + "timeouts replay the original 201 Created response instead of returning 409 Conflict.",
+                            required = false
+                    )
+            }
+    )
+    public ResponseEntity<CandidateResponse> create(
+            @RequestHeader(value = IdempotencyService.HEADER_NAME, required = false) String idempotencyKey,
+            @Valid @RequestBody CandidateRequest request
+    ) {
+        CandidateResponse created;
+        boolean replayed = false;
+
+        if (idempotencyKey != null) {
+            IdempotencyService.IdempotencyResult<CandidateResponse> result = idempotencyService.execute(
+                    idempotencyKey,
+                    CREATE_CANDIDATE_ENDPOINT,
+                    request,
+                    () -> candidateService.create(request),
+                    CandidateResponse::id,
+                    id -> candidateService.getById(id, true)
+            );
+            created = result.body();
+            replayed = result.replayed();
+        } else {
+            created = candidateService.create(request);
+        }
+
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
                 .buildAndExpand(created.id())
                 .toUri();
-        return ResponseEntity.created(location).body(created);
+        ResponseEntity.BodyBuilder response = ResponseEntity.created(location);
+        if (replayed) {
+            response.header(IdempotencyService.REPLAYED_HEADER, "true");
+        }
+        return response.body(created);
     }
 
     @Deprecated

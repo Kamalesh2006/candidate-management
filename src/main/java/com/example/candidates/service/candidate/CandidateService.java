@@ -14,6 +14,7 @@ import com.example.candidates.dto.common.CursorPageResponse;
 import com.example.candidates.dto.filter.FilterCondition;
 import com.example.candidates.dto.filter.FilterOperator;
 import com.example.candidates.dto.common.PageResponse;
+import com.example.candidates.dto.event.CandidateEventType;
 import com.example.candidates.dto.filter.SortClause;
 import com.example.candidates.exception.domain.DuplicateResourceException;
 import com.example.candidates.exception.domain.InvalidRequestException;
@@ -25,6 +26,7 @@ import com.example.candidates.repository.filter.CandidateSpecifications;
 import com.example.candidates.repository.department.DepartmentRepository;
 import com.example.candidates.repository.skill.SkillRepository;
 import com.example.candidates.security.rbac.SecurityUtils;
+import com.example.candidates.service.messaging.OutboxService;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -92,19 +94,22 @@ public class CandidateService {
     private final DepartmentRepository departmentRepository;
     private final CandidateDepartmentHistoryRepository departmentHistoryRepository;
     private final CacheManager cacheManager;
+    private final OutboxService outboxService;
 
     public CandidateService(
             CandidateRepository candidateRepository,
             SkillRepository skillRepository,
             DepartmentRepository departmentRepository,
             CandidateDepartmentHistoryRepository departmentHistoryRepository,
-            CacheManager cacheManager
+            CacheManager cacheManager,
+            OutboxService outboxService
     ) {
         this.candidateRepository = candidateRepository;
         this.skillRepository = skillRepository;
         this.departmentRepository = departmentRepository;
         this.departmentHistoryRepository = departmentHistoryRepository;
         this.cacheManager = cacheManager;
+        this.outboxService = outboxService;
     }
 
     @Transactional
@@ -136,6 +141,11 @@ public class CandidateService {
                     saved, department, saved.getCurrentTitle(), LocalDate.now(), "Initial assignment"
             ));
         }
+        outboxService.enqueueCandidateEvent(
+                CandidateEventType.CANDIDATE_CREATED,
+                saved.getId(),
+                saved.getResumeUrl() != null && !saved.getResumeUrl().isBlank()
+        );
         return CandidateResponse.from(saved);
     }
 
@@ -452,6 +462,11 @@ public class CandidateService {
 
         candidate.replaceSkills(resolveSkills(request.skills()));
         Candidate saved = candidateRepository.saveAndFlush(candidate);
+        outboxService.enqueueCandidateEvent(
+                CandidateEventType.CANDIDATE_UPDATED,
+                saved.getId(),
+                saved.getResumeUrl() != null && !saved.getResumeUrl().isBlank()
+        );
         return CandidateResponse.from(saved);
     }
 
@@ -465,7 +480,9 @@ public class CandidateService {
         verifyExpectedVersion(candidate, expectedVersion);
 
         candidate.changeStatus(status);
-        return CandidateResponse.from(candidateRepository.saveAndFlush(candidate));
+        Candidate saved = candidateRepository.saveAndFlush(candidate);
+        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_STATUS_CHANGED, saved.getId(), false);
+        return CandidateResponse.from(saved);
     }
 
     @Transactional
@@ -477,6 +494,7 @@ public class CandidateService {
                 .orElseThrow(() -> new ResourceNotFoundException("Active candidate not found with id: " + id));
         candidate.archive();
         candidateRepository.save(candidate);
+        outboxService.enqueueCandidateEvent(CandidateEventType.CANDIDATE_ARCHIVED, candidate.getId(), false);
     }
 
     @Transactional
@@ -489,7 +507,13 @@ public class CandidateService {
             throw new InvalidRequestException("Candidate with id " + id + " is not archived.");
         }
         candidate.restore();
-        return CandidateResponse.from(candidateRepository.saveAndFlush(candidate));
+        Candidate saved = candidateRepository.saveAndFlush(candidate);
+        outboxService.enqueueCandidateEvent(
+                CandidateEventType.CANDIDATE_RESTORED,
+                saved.getId(),
+                saved.getResumeUrl() != null && !saved.getResumeUrl().isBlank()
+        );
+        return CandidateResponse.from(saved);
     }
 
     @Transactional(readOnly = true)

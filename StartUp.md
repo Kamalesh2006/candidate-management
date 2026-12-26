@@ -12,6 +12,7 @@ No global Maven installation is required — the project bundles the Maven Wrapp
 | **Java (JDK)** | **21 LTS** (recommended) | `java -version` |
 | **MySQL Server** | **8.0+** | `mysql --version` |
 | **Redis Server** | **6.0+** *(optional locally — app falls back to MySQL if unreachable)* | `redis-cli ping` |
+| **Apache Kafka** | **3.6+ (KRaft)** *(optional — set `KAFKA_ENABLED=true` to relay outbox events)* | `docker ps` |
 | **Internet** *(first run only)* | Downloads Maven & dependencies once | — |
 
 > **Optional Docker alternative:** If you have Docker instead of a local MySQL install, you can start MySQL 8 with:
@@ -88,7 +89,17 @@ export REDIS_HOST=localhost
 export REDIS_PORT=6379
 export REDIS_PASSWORD=
 export REDIS_KEY_PREFIX=candidate-mgmt:
+# Optional Kafka async side-effect relay (events are always safely queued in outbox_events)
+export KAFKA_ENABLED=false
+export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 ```
+
+> **Optional Kafka via Docker (single-node KRaft, no ZooKeeper):**
+> ```bash
+> docker run --name candidate-kafka -d -p 9092:9092 apache/kafka:3.9.0
+> export KAFKA_ENABLED=true
+> export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
+> ```
 
 #### Windows (PowerShell)
 ```powershell

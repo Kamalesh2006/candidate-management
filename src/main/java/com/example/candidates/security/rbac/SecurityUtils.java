@@ -29,6 +29,14 @@ public final class SecurityUtils {
         return hasAnyAuthority(PRIVILEGED_PII_ROLES);
     }
 
+    public static String currentActor() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth.getName() == null || auth.getName().isBlank()) {
+            return "anonymous";
+        }
+        return auth.getName();
+    }
+
     public static boolean hasAnyAuthority(Set<String> allowed) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated()) {
