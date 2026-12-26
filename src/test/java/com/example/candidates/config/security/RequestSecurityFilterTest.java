@@ -104,4 +104,18 @@ class RequestSecurityFilterTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-cache"));
     }
+
+    @Test
+    void unknownNonApiUrlReturns404WhileActuatorInfoStaysProtected() throws Exception {
+        mockMvc.perform(get("/ckasdlfjasldkf"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404))
+                .andExpect(jsonPath("$.message").value("Endpoint Not Found"));
+
+        mockMvc.perform(get("/actuator/info"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/v1/candidates"))
+                .andExpect(status().isUnauthorized());
+    }
 }

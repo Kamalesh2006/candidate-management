@@ -1,6 +1,6 @@
 # Candidate Management API — Startup Guide (`StartUp.md`)
 
-This guide gets the application running on a fresh laptop with **MySQL 8.x** and **Java 21**.
+This guide gets the application running on a fresh laptop with **Java 21** and **MySQL 8.x** (or standalone **H2** via `APP_ENV=TEST` if you want to explore the UI and API immediately without installing MySQL).
 No global Maven installation is required — the project bundles the Maven Wrapper (`./mvnw` / `mvnw.cmd`).
 
 ---
@@ -50,7 +50,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE,
 FLUSH PRIVILEGES;
 ```
 
-> **Note:** `CREATE`, `ALTER`, `DROP`, `INDEX`, and `REFERENCES` are needed so **Flyway** can create and migrate the schema (`V1__init.sql`, `V2__seed_data.sql`) automatically on startup. For production, run Flyway with a separate migration user and give the runtime app user DML-only permissions.
+> **Note:** `CREATE`, `ALTER`, `DROP`, `INDEX`, and `REFERENCES` are needed so **Flyway** can create and migrate the schema (`V1`–`V10`) automatically on startup. For production, run Flyway with a separate migration user and give the runtime app user DML-only permissions.
 
 ---
 
@@ -90,6 +90,9 @@ export REDIS_HOST=localhost
 export REDIS_PORT=6379
 export REDIS_PASSWORD=
 export REDIS_KEY_PREFIX=candidate-mgmt:
+# Optional: bulk CSV import worker & profile photo limits
+export IMPORT_ENABLED=true
+export PHOTO_MAX_BYTES=2097152
 # Optional Kafka async side-effect relay (events are always safely queued in outbox_events)
 export KAFKA_ENABLED=false
 export KAFKA_BOOTSTRAP_SERVERS=localhost:9092
@@ -138,36 +141,38 @@ $env:SERVER_PORT="8080"
 
 ## 4. Run Automated Tests (No MySQL Required)
 
-Automated tests run against an embedded H2 database configured in `MODE=MySQL` with the exact same Flyway migrations (`V1__init.sql` and `V2__seed_data.sql`).
+Automated tests run against an embedded H2 database configured in `MODE=MySQL` with the exact same Flyway migrations (`V1`–`V10`).
 
 ### macOS / Linux
 ```bash
-./mvnw test
+./mvnw -B test
 ```
 
 ### Windows
 ```powershell
-.\mvnw.cmd test
+.\mvnw.cmd -B test
 ```
 
 ---
 
-## 5. Start the Application (Connects to MySQL)
+## 5. Start the Application
 
-On first startup, Flyway automatically creates:
-- `candidates`, `skills`, `candidate_skills`, and indexes (`V1__init.sql`)
-- 8 sample candidates (7 active + 1 archived) and 12 skills (`V2__seed_data.sql`)
+On first startup, Flyway automatically runs **`V1`–`V10`**, creating:
+- Core & segregated tables: `candidates`, `departments`, `candidate_whereabouts`, `candidate_compensation`, `candidate_department_history`, `skills`, `candidate_skills`
+- Operational tables: `idempotency_keys`, `outbox_events`, `shedlock`, `import_jobs`, `import_job_files`, `import_job_errors`, `candidate_photos`, `candidate_photo_thumbnails`
+- Seed data (`V2` + `V4`): 8 sample candidates (7 active + 1 archived), 6 departments, and 12 skills
 
-Hibernate runs with `ddl-auto: validate`, so it verifies the Java entities match the MySQL schema without modifying tables.
+Hibernate runs with `ddl-auto: validate`, so it verifies the Java entities match the schema without modifying tables.
 
-### macOS / Linux
+### Option A: Run with MySQL 8 (`DEV` — Default)
 ```bash
 ./mvnw spring-boot:run
 ```
+*(Windows PowerShell: `.\mvnw.cmd spring-boot:run`)*
 
-### Windows
-```powershell
-.\mvnw.cmd spring-boot:run
+### Option B: Run Standalone Without MySQL (`TEST` / H2 Mode)
+```bash
+APP_ENV=TEST IMPORT_ENABLED=true ./mvnw spring-boot:run
 ```
 
 ### Build & Run as a JAR (Optional)
@@ -180,8 +185,9 @@ java -jar target/candidate-management-1.0.0.jar
 
 ## 6. Verify It Is Running
 
+- **Web Portal UI:** http://localhost:8080/ *(SPA routes `/candidates/list` and `/candidates/{id}/details` supported)*
 - **Health check:** http://localhost:8080/actuator/health → `{"status":"UP"}` *(public)*
-- **Swagger / OpenAPI UI:** http://localhost:8080/swagger-ui.html *(public — click **Authorize** to sign in with HTTP Basic)*
+- **Swagger / OpenAPI UI:** http://localhost:8080/swagger-ui.html *(public — fetch a token from `POST /api/v1/auth/token`, then click **Authorize** and paste the JWT Bearer token)*
 - **OpenAPI JSON spec:** http://localhost:8080/v3/api-docs *(public)*
 - **Application logs:** `logs/candidate-management.log` (all logs) and `logs/candidate-management-error.log` (`WARN`/`ERROR` only); override directory via `LOG_PATH` and slow-call threshold via `LOG_SLOW_THRESHOLD_MS` (default `500` ms). Log levels follow `DEBUG` (`FINE`) for entry/exit & DB traces, `INFO` for request outcomes, `WARN` for client errors (`400`/`403`/`404`/`409`) & slow calls, and `ERROR` (`SEVERE`) for unexpected server failures.
 
@@ -196,22 +202,33 @@ java -jar target/candidate-management-1.0.0.jar
 
 ---
 
-## 7. Quick `curl` Verification Commands
+## 7. Quick `curl` Verification Commands (JWT Bearer Auth)
+
+> First obtain tokens once (requires `jq`):
+> ```bash
+> HR_TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/token \
+>   -H "Content-Type: application/json" \
+>   -d '{"username":"hr","password":"hr123"}' | jq -r '.accessToken')
+>
+> RECRUITER_TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/token \
+>   -H "Content-Type: application/json" \
+>   -d '{"username":"recruiter","password":"recruiter123"}' | jq -r '.accessToken')
+> ```
 
 ### List active candidates (authenticated)
 ```bash
-curl -u hr:hr123 "http://localhost:8080/api/v1/candidates?page=0&size=10&sortBy=updatedAt&sortDir=desc"
+curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates?page=0&size=10&sortBy=updatedAt&sortDir=desc"
 ```
 
 ### Unified JSON `filterBy` + cursor pagination (`GET` or `POST /search`)
 ```bash
 # Filter by Department IN + sort + size; grab 'nextCursor' from the response:
-curl -G -u hr:hr123 "http://localhost:8080/api/v1/candidates" \
+curl -G -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates" \
   --data-urlencode 'filterBy=[{"filterBy":"Department","operation":"IN","value":["ENG","PLATFORM"]}]' \
   --data-urlencode "sortBy=yearsExperience" --data-urlencode "sortDir=desc" --data-urlencode "size=2"
 
 # Pass nextCursor back with the SAME sortBy/sortDir to skip COUNT(*) and OFFSET:
-curl -G -u hr:hr123 "http://localhost:8080/api/v1/candidates" \
+curl -G -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates" \
   --data-urlencode 'filterBy=[{"filterBy":"Department","operation":"IN","value":["ENG","PLATFORM"]}]' \
   --data-urlencode "sortBy=yearsExperience" --data-urlencode "sortDir=desc" --data-urlencode "size=2" \
   --data-urlencode "cursor=<nextCursor>"
@@ -220,21 +237,21 @@ curl -G -u hr:hr123 "http://localhost:8080/api/v1/candidates" \
 ### Segregated RBAC checks (`403` for recruiter on salary, redacted address)
 ```bash
 # Allowed (street/postal fields redacted for recruiter):
-curl -u recruiter:recruiter123 "http://localhost:8080/api/v1/candidates/1/whereabouts"
+curl -H "Authorization: Bearer $RECRUITER_TOKEN" "http://localhost:8080/api/v1/candidates/1/whereabouts"
 
 # Returns 403 Forbidden for recruiter:
-curl -i -u recruiter:recruiter123 "http://localhost:8080/api/v1/candidates/1/compensation"
-curl -i -G -u recruiter:recruiter123 "http://localhost:8080/api/v1/candidates" \
+curl -i -H "Authorization: Bearer $RECRUITER_TOKEN" "http://localhost:8080/api/v1/candidates/1/compensation"
+curl -i -G -H "Authorization: Bearer $RECRUITER_TOKEN" "http://localhost:8080/api/v1/candidates" \
   --data-urlencode 'filterBy=[{"filterBy":"expectedSalary","operation":">=","value":2000000}]'
 
 # Allowed for HR:
-curl -u hr:hr123 "http://localhost:8080/api/v1/candidates/1/compensation"
-curl -u hr:hr123 "http://localhost:8080/api/v1/candidates/1/department-history"
+curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates/1/compensation"
+curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates/1/department-history"
 ```
 
 ### Structured `filterBy` including previous department & compensation (`HR` / `ADMIN`)
 ```bash
-curl -u hr:hr123 -X POST http://localhost:8080/api/v1/candidates/search \
+curl -H "Authorization: Bearer $HR_TOKEN" -X POST http://localhost:8080/api/v1/candidates/search \
   -H "Content-Type: application/json" \
   -d '{
     "search": "java",
@@ -252,7 +269,7 @@ curl -u hr:hr123 -X POST http://localhost:8080/api/v1/candidates/search \
 
 ### Transfer a candidate to a new department
 ```bash
-curl -u recruiter:recruiter123 -X POST http://localhost:8080/api/v1/candidates/1/department-transfers \
+curl -H "Authorization: Bearer $RECRUITER_TOKEN" -X POST http://localhost:8080/api/v1/candidates/1/department-transfers \
   -H "Content-Type: application/json" \
   -d '{
     "departmentCode": "PLATFORM",
@@ -264,8 +281,9 @@ curl -u recruiter:recruiter123 -X POST http://localhost:8080/api/v1/candidates/1
 
 ### Create a candidate (`RECRUITER` / `HR` / `ADMIN`)
 ```bash
-curl -u hr:hr123 -X POST http://localhost:8080/api/v1/candidates \
+curl -H "Authorization: Bearer $HR_TOKEN" -X POST http://localhost:8080/api/v1/candidates \
   -H "Content-Type: application/json" \
+  -H "Idempotency-Key: create-dev-sharma-001" \
   -d '{
     "firstName": "Dev",
     "lastName": "Sharma",
@@ -284,20 +302,34 @@ curl -u hr:hr123 -X POST http://localhost:8080/api/v1/candidates \
 
 ### Update whereabouts & compensation (separate restricted endpoints)
 ```bash
-curl -u hr:hr123 -X PUT http://localhost:8080/api/v1/candidates/9/whereabouts \
+curl -H "Authorization: Bearer $HR_TOKEN" -X PUT http://localhost:8080/api/v1/candidates/9/whereabouts \
   -H "Content-Type: application/json" \
   -d '{"addressLine":"42 MG Road","city":"Bengaluru","state":"Karnataka","country":"India","postalCode":"560001","workMode":"HYBRID","preferredLocation":"Bengaluru"}'
 
-curl -u hr:hr123 -X PUT http://localhost:8080/api/v1/candidates/9/compensation \
+curl -H "Authorization: Bearer $HR_TOKEN" -X PUT http://localhost:8080/api/v1/candidates/9/compensation \
   -H "Content-Type: application/json" \
   -d '{"currentSalary":2000000.00,"expectedSalary":2500000.00,"currency":"INR","noticePeriodDays":60}'
 ```
 
+### Upload profile photo & fetch thumbnail
+```bash
+curl -H "Authorization: Bearer $HR_TOKEN" -X PUT http://localhost:8080/api/v1/candidates/1/photo \
+  -F "file=@/path/to/photo.png;type=image/png"
+curl -H "Authorization: Bearer $HR_TOKEN" http://localhost:8080/api/v1/candidates/1/photo/thumbnail --output thumb.jpg
+```
+
+### Export CSV & Bulk Import CSV (`HR` / `ADMIN` only)
+```bash
+curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates/export" -o candidates.csv
+curl -H "Authorization: Bearer $HR_TOKEN" -X POST http://localhost:8080/api/v1/candidates/imports \
+  -F "file=@docs/sample-candidates-100.csv;type=text/csv"
+```
+
 ### Soft-delete (archive) and restore (`HR` / `ADMIN` only)
 ```bash
-curl -u hr:hr123 -X DELETE http://localhost:8080/api/v1/candidates/9
-curl -u hr:hr123 "http://localhost:8080/api/v1/candidates/9?includeArchived=true"
-curl -u hr:hr123 -X POST http://localhost:8080/api/v1/candidates/9/restore
+curl -H "Authorization: Bearer $HR_TOKEN" -X DELETE http://localhost:8080/api/v1/candidates/9
+curl -H "Authorization: Bearer $HR_TOKEN" "http://localhost:8080/api/v1/candidates/9?includeArchived=true"
+curl -H "Authorization: Bearer $HR_TOKEN" -X POST http://localhost:8080/api/v1/candidates/9/restore
 ```
 
 ---
@@ -339,4 +371,4 @@ BASE_URL=http://localhost:8080 node scripts/test-ui.mjs
 | `Port 8080 already in use` | Export `SERVER_PORT=8081` before running. |
 | `Unsupported class file major version` or wrong Java | Point `JAVA_HOME` to JDK 21 (e.g., `export JAVA_HOME=$(/usr/libexec/java_home -v 21)` on macOS). |
 | `Permission denied: ./mvnw` | Run `chmod +x mvnw` once. |
-| Flyway `Validate failed` after editing an old SQL migration | Do **not** edit already-applied migrations; add a new `V3__...sql`. For a disposable local DB, drop and recreate `candidate_db`. |
+| Flyway `Validate failed` after editing an old SQL migration | Do **not** edit already-applied migrations; add a new `V11__...sql`. For a disposable local DB, drop and recreate `candidate_db`. |

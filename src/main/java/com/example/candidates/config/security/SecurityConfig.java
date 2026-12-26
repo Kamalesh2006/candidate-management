@@ -79,7 +79,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/v1/candidates/*/photo").hasAnyRole("HR", "ADMIN", "RECRUITER")
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/candidates/*/photo").hasAnyRole("HR", "ADMIN", "RECRUITER")
                         .requestMatchers("/api/v1/**").authenticated()
-                        .anyRequest().authenticated()
+                        .requestMatchers("/actuator/**").authenticated()
+                        // Allow unknown non-API paths to reach Spring MVC so they return 404 instead of 401.
+                        .anyRequest().permitAll()
                 )
                 .addFilterAfter(photoUploadSecurityFilter, AuthorizationFilter.class)
                 .oauth2ResourceServer(oauth2 -> oauth2
