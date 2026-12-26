@@ -51,6 +51,14 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/token").permitAll()
                         .requestMatchers(
+                                HttpMethod.GET,
+                                "/",
+                                "/index.html",
+                                "/styles.css",
+                                "/app.js",
+                                "/favicon.ico"
+                        ).permitAll()
+                        .requestMatchers(
                                 "/actuator/health",
                                 "/swagger-ui.html",
                                 "/swagger-ui/**",

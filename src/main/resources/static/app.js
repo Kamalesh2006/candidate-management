@@ -1,0 +1,1120 @@
+(function () {
+  'use strict';
+
+  var AUTH_KEY = 'cm_auth_session';
+  var STATUS_LABELS = {
+    NEW: 'New',
+    SCREENING: 'Screening',
+    INTERVIEW: 'Interview',
+    OFFERED: 'Offered',
+    HIRED: 'Hired',
+    ON_HOLD: 'On hold',
+    REJECTED: 'Rejected'
+  };
+
+  var state = {
+    token: null,
+    username: null,
+    roles: [],
+    departments: [],
+    page: 0,
+    size: 20,
+    totalPages: 0,
+    totalElements: 0,
+    candidates: [],
+    selectedCandidate: null,
+    selectedWhereabouts: null,
+    selectedCompensation: null,
+    selectedHistory: [],
+    pendingConfirm: null,
+    csvFile: null,
+    csvPollTimer: null,
+    searchTimer: null
+  };
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatCandidateId(id) {
+    return 'CND-' + String(id).padStart(4, '0');
+  }
+
+  function formatDate(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function formatMoney(amount, currency) {
+    if (amount == null || amount === '') return '—';
+    var cur = (currency || 'INR').toUpperCase();
+    try {
+      return new Intl.NumberFormat(cur === 'INR' ? 'en-IN' : 'en-US', {
+        style: 'currency',
+        currency: cur,
+        maximumFractionDigits: 0
+      }).format(Number(amount));
+    } catch (e) {
+      return cur + ' ' + Number(amount).toLocaleString();
+    }
+  }
+
+  function statusBadgeClass(status) {
+    if (status === 'HIRED' || status === 'OFFERED') return 'bg-success-container text-on-success-container';
+    if (status === 'INTERVIEW' || status === 'SCREENING' || status === 'ON_HOLD') return 'bg-warning-container text-on-warning-container';
+    if (status === 'REJECTED') return 'bg-tertiary-container text-on-tertiary-container';
+    return 'bg-secondary-container text-on-secondary-container';
+  }
+
+  function hasRole() {
+    for (var i = 0; i < arguments.length; i++) {
+      var target = arguments[i];
+      if (state.roles.indexOf(target) !== -1 || state.roles.indexOf('ROLE_' + target) !== -1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function canWriteCandidate() { return hasRole('ADMIN', 'HR', 'RECRUITER'); }
+  function isHrOrAdmin() { return hasRole('ADMIN', 'HR'); }
+
+  function primaryRoleLabel() {
+    if (hasRole('ADMIN')) return 'ADMIN';
+    if (hasRole('HR')) return 'HR';
+    if (hasRole('RECRUITER')) return 'RECRUITER';
+    if (hasRole('INTERVIEWER')) return 'INTERVIEWER';
+    return (state.roles[0] || 'USER').replace(/^ROLE_/, '');
+  }
+
+  function showToast(message, type) {
+    var container = el('toast-container');
+    var node = document.createElement('div');
+    node.className = 'app-toast fs-12px fw-600' +
+      (type === 'success' ? ' app-toast-success' : type === 'error' ? ' app-toast-error' : '');
+    node.textContent = message;
+    container.appendChild(node);
+    setTimeout(function () {
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }, 3500);
+  }
+
+  function formatApiError(data, fallback) {
+    if (!data) return fallback;
+    var parts = [];
+    if (data.reason) parts.push(data.reason);
+    else if (data.message) parts.push(data.message);
+    if (data.fieldErrors && typeof data.fieldErrors === 'object') {
+      Object.keys(data.fieldErrors).forEach(function (k) {
+        parts.push(k + ': ' + data.fieldErrors[k]);
+      });
+    }
+    return parts.join(' · ') || fallback;
+  }
+
+  function uuid() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      return window.crypto.randomUUID();
+    }
+    return 'idemp-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+  }
+
+  function saveSession() {
+    try {
+      sessionStorage.setItem(AUTH_KEY, JSON.stringify({
+        token: state.token,
+        username: state.username,
+        roles: state.roles
+      }));
+    } catch (e) {}
+  }
+
+  function clearSession() {
+    state.token = null;
+    state.username = null;
+    state.roles = [];
+    stopCsvPolling();
+    try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
+  }
+
+  function restoreSession() {
+    try {
+      var raw = sessionStorage.getItem(AUTH_KEY);
+      if (!raw) return false;
+      var parsed = JSON.parse(raw);
+      if (parsed && parsed.token) {
+        state.token = parsed.token;
+        state.username = parsed.username || '';
+        state.roles = Array.isArray(parsed.roles) ? parsed.roles : [];
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  async function apiFetch(path, options) {
+    var opts = Object.assign({}, options || {});
+    var headers = Object.assign({}, opts.headers || {});
+    if (state.token) {
+      headers['Authorization'] = 'Bearer ' + state.token;
+    }
+    if (opts.body && !(opts.body instanceof FormData) && !headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json';
+    }
+    opts.headers = headers;
+
+    var res = await fetch(path, opts);
+    if (res.status === 401 && path !== '/api/v1/auth/token') {
+      clearSession();
+      showLoginView('Your session expired. Please sign in again.');
+      throw new Error('Unauthorized');
+    }
+    if (res.status === 204) return null;
+
+    var data = null;
+    var text = await res.text();
+    if (text) {
+      try { data = JSON.parse(text); } catch (e) { data = { message: text }; }
+    }
+    if (!res.ok) {
+      var err = new Error(formatApiError(data, 'Request failed (' + res.status + ')'));
+      err.status = res.status;
+      err.payload = data;
+      throw err;
+    }
+    return data;
+  }
+
+  /* ---------------- VIEW ROUTING ---------------- */
+  function showLoginView(message) {
+    el('view-login').hidden = false;
+    el('app-shell').hidden = true;
+    var errBox = el('login-error');
+    if (message) {
+      el('login-error-text').textContent = message;
+      errBox.hidden = false;
+    } else {
+      errBox.hidden = true;
+    }
+  }
+
+  function showDirectoryView() {
+    el('view-login').hidden = true;
+    el('app-shell').hidden = false;
+    el('view-list').hidden = false;
+    el('view-details').hidden = true;
+    el('nav-directory').classList.add('is-active');
+    el('nav-details').classList.remove('is-active');
+    applyRoleUi();
+  }
+
+  function showDetailsView() {
+    el('view-login').hidden = true;
+    el('app-shell').hidden = false;
+    el('view-list').hidden = true;
+    el('view-details').hidden = false;
+    el('nav-directory').classList.remove('is-active');
+    el('nav-details').classList.add('is-active');
+    applyRoleUi();
+  }
+
+  function applyRoleUi() {
+    var roleLabel = primaryRoleLabel();
+    el('nav-user-role').textContent = state.username ? state.username + ' · ' + roleLabel : roleLabel;
+    el('open-csv-btn').hidden = !isHrOrAdmin();
+    el('open-add-btn').hidden = !canWriteCandidate();
+
+    var banner = el('role-banner-copy');
+    if (isHrOrAdmin()) {
+      banner.textContent = roleLabel + ' view: full CRUD permissions, compensation, whereabouts, archive/restore, and bulk CSV import.';
+    } else if (hasRole('RECRUITER')) {
+      banner.textContent = 'Recruiter view: create, edit, transfer departments, and manage pipeline status (compensation and full address restricted).';
+    } else {
+      banner.textContent = 'Interviewer view (read-only): browse candidate summaries, skills, and department history.';
+    }
+
+    var noticeTitle = el('access-notice-title');
+    var noticeBody = el('access-notice-body');
+    if (isHrOrAdmin()) {
+      noticeTitle.textContent = roleLabel + ' access active';
+      noticeBody.textContent = 'You can edit profiles, skills, compensation, full whereabouts, transfers, and archive/restore records.';
+    } else if (hasRole('RECRUITER')) {
+      noticeTitle.textContent = 'Recruiter access active';
+      noticeBody.textContent = 'You can update profiles, city/work mode, status, and department transfers. Compensation and street address are restricted to HR / Admin.';
+    } else {
+      noticeTitle.textContent = 'Interviewer read-only view';
+      noticeBody.textContent = 'You can view candidate profiles, skills, and department mobility. Contact HR or a recruiter to make updates.';
+    }
+  }
+
+  /* ---------------- DEPARTMENTS ---------------- */
+  async function loadDepartments() {
+    try {
+      state.departments = await apiFetch('/api/v1/departments');
+      populateDepartmentSelects();
+    } catch (e) {
+      if (e.message !== 'Unauthorized') showToast(e.message, 'error');
+    }
+  }
+
+  function populateDepartmentSelects() {
+    var filterSel = el('dept-filter');
+    var formSel = el('form-department');
+    var trSel = el('tr-department');
+    var prevFilter = filterSel.value;
+
+    filterSel.innerHTML = '<option value="">All departments</option>';
+    formSel.innerHTML = '<option value="">None</option>';
+    trSel.innerHTML = '';
+
+    state.departments.forEach(function (d) {
+      var label = d.name + ' (' + d.code + ')';
+      filterSel.insertAdjacentHTML('beforeend', '<option value="' + escapeHtml(d.code) + '">' + escapeHtml(label) + '</option>');
+      formSel.insertAdjacentHTML('beforeend', '<option value="' + escapeHtml(d.code) + '">' + escapeHtml(label) + '</option>');
+      trSel.insertAdjacentHTML('beforeend', '<option value="' + escapeHtml(d.code) + '">' + escapeHtml(label) + '</option>');
+    });
+    if (prevFilter) filterSel.value = prevFilter;
+  }
+
+  /* ---------------- CANDIDATE DIRECTORY ---------------- */
+  function buildListQueryUrl() {
+    var params = new URLSearchParams();
+    var q = el('search-input').value.trim();
+    var dept = el('dept-filter').value;
+    var status = el('status-filter').value;
+    var archivedMode = el('archive-filter').value;
+
+    if (q) params.set('q', q);
+    var filters = [];
+    if (dept) filters.push({ filterBy: 'department', operation: '=', value: dept });
+    if (status) filters.push({ filterBy: 'status', operation: '=', value: status });
+    if (archivedMode === 'archived') filters.push({ filterBy: 'archived', operation: '=', value: true });
+    if (filters.length > 0) params.set('filterBy', JSON.stringify(filters));
+
+    params.set('page', String(state.page));
+    params.set('size', String(state.size));
+    params.set('sortBy', 'updatedAt');
+    params.set('sortDir', 'desc');
+    return '/api/v1/candidates?' + params.toString();
+  }
+
+  async function loadCandidates() {
+    el('list-error').hidden = true;
+    var tbody = el('candidate-tbody');
+    tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-32px">Loading candidates...</td></tr>';
+
+    try {
+      var data = await apiFetch(buildListQueryUrl());
+      state.candidates = data.items || [];
+      state.totalPages = data.totalPages == null ? 1 : data.totalPages;
+      state.totalElements = data.totalElements == null ? state.candidates.length : data.totalElements;
+      el('candidate-count').textContent = String(state.totalElements);
+      renderCandidateTable();
+      renderPagination(data);
+    } catch (e) {
+      if (e.message === 'Unauthorized') return;
+      el('list-error-text').textContent = e.message;
+      el('list-error').hidden = false;
+      tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-32px">Unable to load candidates.</td></tr>';
+    }
+  }
+
+  function renderCandidateTable() {
+    var tbody = el('candidate-tbody');
+    if (state.candidates.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-32px">No candidates match the current search or filters.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = state.candidates.map(function (c) {
+      var fullName = escapeHtml(c.firstName + ' ' + c.lastName);
+      var archivedChip = c.archived
+        ? ' <span class="app-badge bg-tertiary-container text-on-tertiary-container">Archived</span>'
+        : '';
+      var deptText = c.currentDepartment
+        ? '<span class="app-badge bg-surface-container text-muted border-1px border-outline-variant">' + escapeHtml(c.currentDepartment.name) + '</span>'
+        : '<span class="text-muted fs-12px">Unassigned</span>';
+
+      var skills = Array.isArray(c.skills) ? c.skills : [];
+      var skillsHtml = skills.slice(0, 2).map(function (s) {
+        return '<span class="app-badge bg-surface-container text-muted border-1px border-outline-variant">' + escapeHtml(s) + '</span>';
+      }).join(' ');
+      if (skills.length > 2) {
+        skillsHtml += ' <span class="font-mono fs-12px text-muted">+' + (skills.length - 2) + '</span>';
+      }
+      if (!skillsHtml) skillsHtml = '<span class="text-muted fs-12px">—</span>';
+
+      var editBtn = canWriteCandidate() && !c.archived
+        ? '<button type="button" data-action="edit" data-id="' + c.id + '" class="app-btn app-btn-secondary app-btn-sm">Edit</button>'
+        : '';
+      var archiveBtn = isHrOrAdmin()
+        ? (c.archived
+          ? '<button type="button" data-action="restore" data-id="' + c.id + '" class="app-btn app-btn-soft app-btn-sm">Restore</button>'
+          : '<button type="button" data-action="archive" data-id="' + c.id + '" class="app-btn app-btn-danger-outline app-btn-sm">Archive</button>')
+        : '';
+
+      return '<tr>' +
+        '<td class="font-mono fs-12px text-muted tabular-nums whitespace-nowrap">' + formatCandidateId(c.id) + '</td>' +
+        '<td>' +
+          '<div class="fw-600">' + fullName + archivedChip + '</div>' +
+          '<div class="fs-12px text-muted">' + escapeHtml(c.email) + '</div>' +
+        '</td>' +
+        '<td>' +
+          '<div>' + escapeHtml(c.currentTitle || '—') + '</div>' +
+          '<div class="fs-12px text-muted">' + escapeHtml(c.currentCompany || '') + '</div>' +
+        '</td>' +
+        '<td class="font-mono fs-12px tabular-nums whitespace-nowrap">' + escapeHtml(c.yearsExperience) + ' yrs</td>' +
+        '<td>' + deptText + '</td>' +
+        '<td><div class="d-flex flex-wrap items-center gap-4px">' + skillsHtml + '</div></td>' +
+        '<td><span class="app-badge ' + statusBadgeClass(c.status) + '">' + escapeHtml(STATUS_LABELS[c.status] || c.status) + '</span></td>' +
+        '<td class="font-mono fs-12px text-muted tabular-nums whitespace-nowrap">' + formatDate(c.updatedAt) + '</td>' +
+        '<td class="text-right">' +
+          '<div class="d-inline-flex items-center justify-end gap-6px">' +
+            '<button type="button" data-action="details" data-id="' + c.id + '" class="app-btn app-btn-soft app-btn-sm">Details</button>' +
+            editBtn + archiveBtn +
+          '</div>' +
+        '</td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function renderPagination(pageData) {
+    var totalPages = Math.max(pageData.totalPages || 0, 1);
+    el('pagination-summary').textContent = 'Page ' + ((pageData.page || 0) + 1) + ' of ' + totalPages + ' (' + (pageData.totalElements || 0) + ' total)';
+    el('prev-page-btn').disabled = !!pageData.first;
+    el('next-page-btn').disabled = !!pageData.last;
+  }
+
+  /* ---------------- CANDIDATE DETAILS ---------------- */
+  async function openCandidateDetails(id, includeArchived) {
+    showDetailsView();
+    el('detail-name').textContent = 'Loading...';
+    el('whereabouts-content').textContent = 'Loading...';
+    el('compensation-content').textContent = 'Loading...';
+
+    try {
+      var candidate = await apiFetch('/api/v1/candidates/' + id + (includeArchived ? '?includeArchived=true' : ''));
+      state.selectedCandidate = candidate;
+      renderCandidateCoreDetails(candidate);
+
+      var historyPromise = apiFetch('/api/v1/candidates/' + id + '/department-history')
+        .then(function (h) {
+          state.selectedHistory = h || [];
+          renderDepartmentHistory(candidate, state.selectedHistory);
+        })
+        .catch(function () {
+          state.selectedHistory = [];
+          renderDepartmentHistory(candidate, []);
+        });
+
+      var wbPromise = canWriteCandidate()
+        ? apiFetch('/api/v1/candidates/' + id + '/whereabouts')
+            .then(function (w) {
+              state.selectedWhereabouts = w;
+              renderWhereabouts(w);
+            })
+            .catch(function (err) {
+              state.selectedWhereabouts = null;
+              el('whereabouts-content').textContent = err.status === 404 ? 'No whereabouts recorded.' : 'Unable to load whereabouts.';
+            })
+        : Promise.resolve().then(function () {
+            state.selectedWhereabouts = null;
+            el('whereabouts-content').textContent = 'Restricted to Recruiter / HR / Admin.';
+          });
+
+      var compPromise = isHrOrAdmin()
+        ? apiFetch('/api/v1/candidates/' + id + '/compensation')
+            .then(function (comp) {
+              state.selectedCompensation = comp;
+              renderCompensation(comp);
+            })
+            .catch(function (err) {
+              state.selectedCompensation = null;
+              el('compensation-content').textContent = err.status === 404 ? 'No compensation recorded.' : 'Unable to load compensation.';
+            })
+        : Promise.resolve().then(function () {
+            state.selectedCompensation = null;
+            el('compensation-content').textContent = 'Restricted to HR / Admin.';
+          });
+
+      await Promise.all([historyPromise, wbPromise, compPromise]);
+    } catch (e) {
+      if (e.message !== 'Unauthorized') showToast(e.message, 'error');
+    }
+  }
+
+  function renderCandidateCoreDetails(c) {
+    el('detail-name').textContent = c.firstName + ' ' + c.lastName;
+    el('detail-id').textContent = formatCandidateId(c.id);
+    var statusBadge = el('detail-status-badge');
+    statusBadge.textContent = STATUS_LABELS[c.status] || c.status;
+    statusBadge.className = 'app-badge ' + statusBadgeClass(c.status);
+    el('detail-archived-badge').hidden = !c.archived;
+
+    var subParts = [];
+    if (c.currentTitle) subParts.push(c.currentTitle);
+    if (c.currentCompany) subParts.push(c.currentCompany);
+    subParts.push(c.email);
+    el('detail-subtitle').textContent = subParts.join(' · ');
+
+    el('side-title').textContent = c.currentTitle || '—';
+    el('side-company').textContent = c.currentCompany || '—';
+    el('side-experience').textContent = c.yearsExperience + ' yrs';
+    el('side-phone').textContent = c.phone || '—';
+    el('side-email').textContent = c.email;
+    el('side-created').textContent = formatDate(c.createdAt);
+    el('side-updated').textContent = formatDate(c.updatedAt);
+
+    el('detail-notes').textContent = c.notes || 'No notes added.';
+    var resumeLink = el('detail-resume-link');
+    if (c.resumeUrl && /^https?:\/\//i.test(c.resumeUrl)) {
+      resumeLink.href = c.resumeUrl;
+      resumeLink.hidden = false;
+    } else {
+      resumeLink.hidden = true;
+    }
+
+    var skills = Array.isArray(c.skills) ? c.skills : [];
+    el('detail-skills-count').textContent = skills.length + (skills.length === 1 ? ' skill' : ' skills');
+    el('detail-skills-list').innerHTML = skills.length
+      ? skills.map(function (s) {
+          return '<span class="app-badge px-12px py-6px bg-surface-container text-surface border-1px border-outline-variant">' + escapeHtml(s) + '</span>';
+        }).join('')
+      : '<span class="fs-14px text-muted">No skills recorded.</span>';
+
+    var editable = canWriteCandidate() && !c.archived;
+    el('detail-edit-btn').hidden = !editable;
+    el('detail-status-select').hidden = !editable;
+    el('detail-status-select').value = c.status;
+    el('open-transfer-btn').hidden = !editable;
+    el('open-whereabouts-btn').hidden = !canWriteCandidate();
+    el('open-compensation-btn').hidden = !isHrOrAdmin();
+
+    var archiveBtn = el('detail-archive-btn');
+    if (isHrOrAdmin()) {
+      archiveBtn.hidden = false;
+      el('detail-archive-label').textContent = c.archived ? 'Restore' : 'Archive';
+      archiveBtn.className = c.archived ? 'app-btn app-btn-soft' : 'app-btn app-btn-danger-outline';
+    } else {
+      archiveBtn.hidden = true;
+    }
+  }
+
+  function renderDepartmentHistory(candidate, history) {
+    var current = history.find(function (h) { return h.current; });
+    var previous = history.find(function (h) { return !h.current; });
+
+    el('detail-curr-dept').textContent = current
+      ? current.departmentName
+      : (candidate.currentDepartment ? candidate.currentDepartment.name : 'Unassigned');
+    el('detail-curr-tenure').textContent = current
+      ? (formatDate(current.startDate) + ' – Present · Active assignment')
+      : (candidate.currentDepartment ? 'Active assignment' : 'No department assigned');
+
+    el('detail-prev-dept').textContent = previous ? previous.departmentName : 'None recorded';
+    el('detail-prev-tenure').textContent = previous
+      ? (formatDate(previous.startDate) + ' – ' + formatDate(previous.endDate))
+      : 'No prior transfer on record';
+
+    var wrap = el('dept-history-wrap');
+    var tbody = el('dept-history-tbody');
+    if (!history.length) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    tbody.innerHTML = history.map(function (h) {
+      return '<tr>' +
+        '<td class="fw-600">' + escapeHtml(h.departmentName) + ' <span class="font-mono fs-12px text-muted">(' + escapeHtml(h.departmentCode) + ')</span></td>' +
+        '<td>' + escapeHtml(h.roleTitle || '—') + '</td>' +
+        '<td class="font-mono fs-12px tabular-nums whitespace-nowrap">' + formatDate(h.startDate) + '</td>' +
+        '<td class="font-mono fs-12px tabular-nums whitespace-nowrap">' + (h.current ? '<span class="app-badge bg-success-container text-on-success-container">Current</span>' : formatDate(h.endDate)) + '</td>' +
+        '<td class="fs-12px text-muted">' + escapeHtml(h.notes || '—') + '</td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function renderWhereabouts(w) {
+    if (!w) {
+      el('whereabouts-content').textContent = 'No whereabouts recorded.';
+      return;
+    }
+    var loc = [w.city, w.state, w.country].filter(Boolean).join(', ') || '—';
+    var html = '<dl>' +
+      '<div class="app-dl-row d-flex flex-col gap-2px"><dt class="fs-12px fw-600 text-muted">Location</dt><dd>' + escapeHtml(loc) + '</dd></div>' +
+      '<div class="app-dl-row d-flex flex-col gap-2px"><dt class="fs-12px fw-600 text-muted">Work mode</dt><dd><span class="app-badge bg-secondary-container text-on-secondary-container">' + escapeHtml(w.workMode || '—') + '</span></dd></div>' +
+      '<div class="app-dl-row d-flex flex-col gap-2px"><dt class="fs-12px fw-600 text-muted">Preferred location</dt><dd>' + escapeHtml(w.preferredLocation || '—') + '</dd></div>';
+    if (w.fullAddressRedacted) {
+      html += '<div class="app-dl-row fs-12px text-muted">Street &amp; postal address redacted for your role.</div>';
+    } else if (w.addressLine || w.postalCode) {
+      html += '<div class="app-dl-row d-flex flex-col gap-2px"><dt class="fs-12px fw-600 text-muted">Address</dt><dd>' + escapeHtml([w.addressLine, w.postalCode].filter(Boolean).join(' · ')) + '</dd></div>';
+    }
+    html += '</dl>';
+    el('whereabouts-content').innerHTML = html;
+  }
+
+  function renderCompensation(comp) {
+    if (!comp) {
+      el('compensation-content').textContent = 'No compensation recorded.';
+      return;
+    }
+    el('compensation-content').innerHTML = '<dl>' +
+      '<div class="app-dl-row d-flex flex-col gap-2px"><dt class="fs-12px fw-600 text-muted">Current salary</dt><dd class="font-mono fs-12px tabular-nums">' + escapeHtml(formatMoney(comp.currentSalary, comp.currency)) + '</dd></div>' +
+      '<div class="app-dl-row d-flex flex-col gap-2px"><dt class="fs-12px fw-600 text-muted">Expected salary</dt><dd class="font-mono fs-12px tabular-nums text-primary fw-500">' + escapeHtml(formatMoney(comp.expectedSalary, comp.currency)) + '</dd></div>' +
+      '<div class="app-dl-row d-flex flex-col gap-2px"><dt class="fs-12px fw-600 text-muted">Notice period</dt><dd class="font-mono fs-12px tabular-nums">' + (comp.noticePeriodDays != null ? escapeHtml(comp.noticePeriodDays + ' days') : '—') + '</dd></div>' +
+    '</dl>';
+  }
+
+  /* ---------------- CREATE / EDIT DRAWER ---------------- */
+  function openCandidateDrawer(candidate) {
+    el('candidate-form-error').hidden = true;
+    el('candidate-form').reset();
+    if (candidate) {
+      el('drawer-title').textContent = 'Edit ' + candidate.firstName + ' ' + candidate.lastName;
+      el('form-id').value = candidate.id;
+      el('form-version').value = candidate.version != null ? candidate.version : '';
+      el('form-first-name').value = candidate.firstName || '';
+      el('form-last-name').value = candidate.lastName || '';
+      el('form-email').value = candidate.email || '';
+      el('form-phone').value = candidate.phone || '';
+      el('form-experience').value = candidate.yearsExperience != null ? candidate.yearsExperience : '';
+      el('form-title').value = candidate.currentTitle || '';
+      el('form-company').value = candidate.currentCompany || '';
+      el('form-department').value = candidate.currentDepartment ? candidate.currentDepartment.code : '';
+      el('form-status').value = candidate.status || 'NEW';
+      el('form-skills').value = (candidate.skills || []).join(', ');
+      el('form-resume-url').value = candidate.resumeUrl || '';
+      el('form-notes').value = candidate.notes || '';
+    } else {
+      el('drawer-title').textContent = 'Add candidate';
+      el('form-id').value = '';
+      el('form-version').value = '';
+      el('form-status').value = 'NEW';
+    }
+    el('candidate-drawer').showModal();
+  }
+
+  async function submitCandidateForm(e) {
+    e.preventDefault();
+    var errBox = el('candidate-form-error');
+    errBox.hidden = true;
+
+    var id = el('form-id').value;
+    var expRaw = el('form-experience').value;
+    var skills = el('form-skills').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    var deptCode = el('form-department').value || null;
+    var versionVal = el('form-version').value;
+
+    var payload = {
+      firstName: el('form-first-name').value.trim(),
+      lastName: el('form-last-name').value.trim(),
+      email: el('form-email').value.trim(),
+      phone: el('form-phone').value.trim() || null,
+      currentTitle: el('form-title').value.trim() || null,
+      currentCompany: el('form-company').value.trim() || null,
+      yearsExperience: expRaw === '' ? null : Number(expRaw),
+      status: el('form-status').value || null,
+      currentDepartmentCode: deptCode,
+      resumeUrl: el('form-resume-url').value.trim() || null,
+      notes: el('form-notes').value.trim() || null,
+      skills: skills,
+      expectedVersion: versionVal !== '' ? Number(versionVal) : null
+    };
+
+    try {
+      el('candidate-form-submit').disabled = true;
+      var saved;
+      if (id) {
+        saved = await apiFetch('/api/v1/candidates/' + id, {
+          method: 'PUT',
+          body: JSON.stringify(payload)
+        });
+        showToast('Candidate updated.', 'success');
+      } else {
+        saved = await apiFetch('/api/v1/candidates', {
+          method: 'POST',
+          headers: { 'X-Idempotency-Key': uuid() },
+          body: JSON.stringify(payload)
+        });
+        showToast('Candidate created.', 'success');
+      }
+      el('candidate-drawer').close();
+      if (!el('view-details').hidden && state.selectedCandidate && String(state.selectedCandidate.id) === String(saved.id)) {
+        await openCandidateDetails(saved.id, saved.archived);
+      } else {
+        await loadCandidates();
+      }
+    } catch (err) {
+      if (err.message === 'Unauthorized') return;
+      errBox.textContent = err.message;
+      errBox.hidden = false;
+    } finally {
+      el('candidate-form-submit').disabled = false;
+    }
+  }
+
+  /* ---------------- CONFIRM ARCHIVE / RESTORE ---------------- */
+  function openConfirm(title, body, label, danger, actionFn) {
+    el('confirm-modal-title').textContent = title;
+    el('confirm-modal-body').textContent = body;
+    var btn = el('confirm-action-btn');
+    btn.textContent = label;
+    btn.className = danger ? 'app-btn app-btn-danger' : 'app-btn app-btn-primary';
+    state.pendingConfirm = actionFn;
+    el('confirm-modal').showModal();
+  }
+
+  async function archiveCandidate(c) {
+    await apiFetch('/api/v1/candidates/' + c.id, { method: 'DELETE' });
+    showToast(c.firstName + ' ' + c.lastName + ' archived.', 'success');
+    if (!el('view-details').hidden) {
+      showDirectoryView();
+    }
+    await loadCandidates();
+  }
+
+  async function restoreCandidate(c) {
+    await apiFetch('/api/v1/candidates/' + c.id + '/restore', { method: 'POST' });
+    showToast(c.firstName + ' ' + c.lastName + ' restored.', 'success');
+    if (!el('view-details').hidden) {
+      await openCandidateDetails(c.id, false);
+    } else {
+      await loadCandidates();
+    }
+  }
+
+  /* ---------------- CSV BULK IMPORT ---------------- */
+  function stopCsvPolling() {
+    if (state.csvPollTimer) {
+      clearTimeout(state.csvPollTimer);
+      state.csvPollTimer = null;
+    }
+  }
+
+  async function pollImportJob(jobId) {
+    try {
+      var job = await apiFetch('/api/v1/candidates/imports/' + jobId);
+      el('csv-job-id').textContent = '#' + job.id;
+      var badge = el('csv-job-badge');
+      badge.textContent = job.status;
+      badge.className = 'app-badge ' + (
+        job.status === 'COMPLETED' ? 'bg-success-container text-on-success-container' :
+        job.status === 'FAILED' ? 'bg-error-container text-on-error-container' :
+        job.status === 'PARTIALLY_COMPLETED' ? 'bg-warning-container text-on-warning-container' :
+        'bg-secondary-container text-on-secondary-container'
+      );
+
+      var pct = job.totalRows > 0 ? Math.min(100, Math.round((job.processedRows / job.totalRows) * 100)) : 0;
+      el('csv-progress-bar').style.width = pct + '%';
+      el('csv-total').textContent = String(job.totalRows || 0);
+      el('csv-processed').textContent = String(job.processedRows || 0);
+      el('csv-succeeded').textContent = String(job.succeededRows || 0);
+      el('csv-failed').textContent = String(job.failedRows || 0);
+
+      if (job.status === 'PENDING' || job.status === 'PROCESSING') {
+        state.csvPollTimer = setTimeout(function () { pollImportJob(jobId); }, 1500);
+        return;
+      }
+
+      if (job.failedRows > 0) {
+        var errs = await apiFetch('/api/v1/candidates/imports/' + jobId + '/errors?page=0&size=20');
+        var rows = errs.items || [];
+        if (rows.length > 0) {
+          el('csv-errors-tbody').innerHTML = rows.map(function (r) {
+            return '<tr>' +
+              '<td class="font-mono fs-12px">' + escapeHtml(r.rowNumber) + '</td>' +
+              '<td class="fs-12px">' + escapeHtml(r.email || '—') + '</td>' +
+              '<td class="fs-12px text-error">' + escapeHtml(r.errorMessage) + '</td>' +
+            '</tr>';
+          }).join('');
+          el('csv-errors-wrap').hidden = false;
+        }
+      }
+      await loadCandidates();
+    } catch (e) {
+      if (e.message !== 'Unauthorized') {
+        el('csv-error').textContent = e.message;
+        el('csv-error').hidden = false;
+      }
+    }
+  }
+
+  /* ---------------- EVENT BINDINGS ---------------- */
+  function bindEvents() {
+    // Login form
+    document.querySelectorAll('.demo-fill-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        el('login-username').value = btn.getAttribute('data-fill-user');
+        el('login-password').value = btn.getAttribute('data-fill-pass');
+        el('login-error').hidden = true;
+      });
+    });
+
+    el('toggle-password').addEventListener('click', function () {
+      var input = el('login-password');
+      var isPass = input.type === 'password';
+      input.type = isPass ? 'text' : 'password';
+      el('toggle-password-icon').textContent = isPass ? 'visibility_off' : 'visibility';
+    });
+
+    el('login-form').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var errBox = el('login-error');
+      errBox.hidden = true;
+      var username = el('login-username').value.trim();
+      var password = el('login-password').value;
+      if (!username || !password) {
+        el('login-error-text').textContent = 'Please enter both username and password.';
+        errBox.hidden = false;
+        return;
+      }
+      el('login-submit').disabled = true;
+      el('login-submit-label').textContent = 'Signing in...';
+      try {
+        var res = await apiFetch('/api/v1/auth/token', {
+          method: 'POST',
+          body: JSON.stringify({ username: username, password: password })
+        });
+        state.token = res.accessToken;
+        state.username = res.username || username;
+        state.roles = Array.isArray(res.roles) ? res.roles : [];
+        saveSession();
+        showDirectoryView();
+        await Promise.all([loadDepartments(), loadCandidates()]);
+      } catch (err) {
+        el('login-error-text').textContent = err.message || 'Invalid credentials.';
+        errBox.hidden = false;
+      } finally {
+        el('login-submit').disabled = false;
+        el('login-submit-label').textContent = 'Sign in';
+      }
+    });
+
+    // Navigation & sign out
+    el('sign-out-btn').addEventListener('click', function () {
+      clearSession();
+      showLoginView();
+    });
+    el('brand-home').addEventListener('click', function (e) {
+      e.preventDefault();
+      showDirectoryView();
+    });
+    el('nav-directory').addEventListener('click', showDirectoryView);
+    el('nav-details').addEventListener('click', function () {
+      if (state.selectedCandidate) {
+        openCandidateDetails(state.selectedCandidate.id, state.selectedCandidate.archived);
+      } else if (state.candidates.length > 0) {
+        openCandidateDetails(state.candidates[0].id, state.candidates[0].archived);
+      } else {
+        showToast('Select a candidate from the directory first.');
+      }
+    });
+    el('back-to-list-btn').addEventListener('click', showDirectoryView);
+
+    // Search, filters, pagination
+    el('search-input').addEventListener('input', function () {
+      clearTimeout(state.searchTimer);
+      state.searchTimer = setTimeout(function () {
+        state.page = 0;
+        loadCandidates();
+      }, 250);
+    });
+    el('dept-filter').addEventListener('change', function () { state.page = 0; loadCandidates(); });
+    el('status-filter').addEventListener('change', function () { state.page = 0; loadCandidates(); });
+    el('archive-filter').addEventListener('change', function () { state.page = 0; loadCandidates(); });
+    el('page-size-select').addEventListener('change', function () {
+      state.size = Number(el('page-size-select').value) || 20;
+      state.page = 0;
+      loadCandidates();
+    });
+    el('prev-page-btn').addEventListener('click', function () {
+      if (state.page > 0) { state.page -= 1; loadCandidates(); }
+    });
+    el('next-page-btn').addEventListener('click', function () {
+      state.page += 1;
+      loadCandidates();
+    });
+    el('list-retry-btn').addEventListener('click', loadCandidates);
+
+    // Table actions
+    el('candidate-tbody').addEventListener('click', function (e) {
+      var btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      var action = btn.getAttribute('data-action');
+      var id = Number(btn.getAttribute('data-id'));
+      var candidate = state.candidates.find(function (c) { return c.id === id; });
+      if (!candidate) return;
+
+      if (action === 'details') {
+        openCandidateDetails(candidate.id, candidate.archived);
+      } else if (action === 'edit') {
+        openCandidateDrawer(candidate);
+      } else if (action === 'archive') {
+        openConfirm(
+          'Archive candidate?',
+          'Archive ' + candidate.firstName + ' ' + candidate.lastName + ' (' + formatCandidateId(candidate.id) + ')? Archived candidates are hidden from active searches and can be restored by HR / Admin.',
+          'Archive',
+          true,
+          function () { return archiveCandidate(candidate); }
+        );
+      } else if (action === 'restore') {
+        openConfirm(
+          'Restore candidate?',
+          'Restore ' + candidate.firstName + ' ' + candidate.lastName + ' (' + formatCandidateId(candidate.id) + ') back to the active directory?',
+          'Restore',
+          false,
+          function () { return restoreCandidate(candidate); }
+        );
+      }
+    });
+
+    // Directory & Detail actions
+    el('open-add-btn').addEventListener('click', function () { openCandidateDrawer(null); });
+    el('candidate-form').addEventListener('submit', submitCandidateForm);
+
+    el('detail-edit-btn').addEventListener('click', function () {
+      if (state.selectedCandidate) openCandidateDrawer(state.selectedCandidate);
+    });
+    el('detail-status-select').addEventListener('change', async function () {
+      if (!state.selectedCandidate) return;
+      var nextStatus = el('detail-status-select').value;
+      try {
+        var updated = await apiFetch('/api/v1/candidates/' + state.selectedCandidate.id + '/status', {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus, expectedVersion: state.selectedCandidate.version })
+        });
+        state.selectedCandidate = updated;
+        renderCandidateCoreDetails(updated);
+        showToast('Status updated to ' + (STATUS_LABELS[nextStatus] || nextStatus) + '.', 'success');
+      } catch (err) {
+        if (err.message !== 'Unauthorized') {
+          showToast(err.message, 'error');
+          el('detail-status-select').value = state.selectedCandidate.status;
+        }
+      }
+    });
+    el('detail-archive-btn').addEventListener('click', function () {
+      var c = state.selectedCandidate;
+      if (!c) return;
+      if (c.archived) {
+        openConfirm('Restore candidate?', 'Restore ' + c.firstName + ' ' + c.lastName + ' to the active directory?', 'Restore', false, function () { return restoreCandidate(c); });
+      } else {
+        openConfirm('Archive candidate?', 'Archive ' + c.firstName + ' ' + c.lastName + '? It can be restored later.', 'Archive', true, function () { return archiveCandidate(c); });
+      }
+    });
+
+    // Confirm modal execute
+    el('confirm-action-btn').addEventListener('click', async function () {
+      var fn = state.pendingConfirm;
+      state.pendingConfirm = null;
+      el('confirm-modal').close();
+      if (!fn) return;
+      try {
+        await fn();
+      } catch (err) {
+        if (err.message !== 'Unauthorized') showToast(err.message, 'error');
+      }
+    });
+
+    // Whereabouts modal
+    el('open-whereabouts-btn').addEventListener('click', function () {
+      var w = state.selectedWhereabouts || {};
+      el('whereabouts-form-error').hidden = true;
+      el('wb-city').value = w.city || '';
+      el('wb-country').value = w.country || '';
+      el('wb-mode').value = w.workMode || 'HYBRID';
+      el('wb-preferred').value = w.preferredLocation || '';
+      el('wb-address').value = w.addressLine || '';
+      el('wb-state').value = w.state || '';
+      el('wb-postal').value = w.postalCode || '';
+      el('wb-private-fields').hidden = !isHrOrAdmin();
+      el('whereabouts-modal').showModal();
+    });
+    el('whereabouts-form').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (!state.selectedCandidate) return;
+      el('whereabouts-form-error').hidden = true;
+      var payload = {
+        city: el('wb-city').value.trim() || null,
+        country: el('wb-country').value.trim() || null,
+        workMode: el('wb-mode').value,
+        preferredLocation: el('wb-preferred').value.trim() || null
+      };
+      if (isHrOrAdmin()) {
+        payload.addressLine = el('wb-address').value.trim() || null;
+        payload.state = el('wb-state').value.trim() || null;
+        payload.postalCode = el('wb-postal').value.trim() || null;
+      }
+      try {
+        var saved = await apiFetch('/api/v1/candidates/' + state.selectedCandidate.id + '/whereabouts', {
+          method: 'PUT',
+          body: JSON.stringify(payload)
+        });
+        state.selectedWhereabouts = saved;
+        renderWhereabouts(saved);
+        el('whereabouts-modal').close();
+        showToast('Whereabouts updated.', 'success');
+      } catch (err) {
+        el('whereabouts-form-error').textContent = err.message;
+        el('whereabouts-form-error').hidden = false;
+      }
+    });
+
+    // Compensation modal
+    el('open-compensation-btn').addEventListener('click', function () {
+      var comp = state.selectedCompensation || {};
+      el('comp-form-error').hidden = true;
+      el('comp-current').value = comp.currentSalary != null ? comp.currentSalary : '';
+      el('comp-expected').value = comp.expectedSalary != null ? comp.expectedSalary : '';
+      el('comp-currency').value = comp.currency || 'INR';
+      el('comp-notice').value = comp.noticePeriodDays != null ? comp.noticePeriodDays : '';
+      el('compensation-modal').showModal();
+    });
+    el('compensation-form').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (!state.selectedCandidate) return;
+      el('comp-form-error').hidden = true;
+      var payload = {
+        currentSalary: el('comp-current').value === '' ? null : Number(el('comp-current').value),
+        expectedSalary: el('comp-expected').value === '' ? null : Number(el('comp-expected').value),
+        currency: el('comp-currency').value.trim().toUpperCase() || 'INR',
+        noticePeriodDays: el('comp-notice').value === '' ? null : Number(el('comp-notice').value)
+      };
+      try {
+        var saved = await apiFetch('/api/v1/candidates/' + state.selectedCandidate.id + '/compensation', {
+          method: 'PUT',
+          body: JSON.stringify(payload)
+        });
+        state.selectedCompensation = saved;
+        renderCompensation(saved);
+        el('compensation-modal').close();
+        showToast('Compensation updated.', 'success');
+      } catch (err) {
+        el('comp-form-error').textContent = err.message;
+        el('comp-form-error').hidden = false;
+      }
+    });
+
+    // Department transfer modal
+    el('open-transfer-btn').addEventListener('click', function () {
+      el('transfer-form-error').hidden = true;
+      el('transfer-form').reset();
+      if (state.selectedCandidate && state.selectedCandidate.currentTitle) {
+        el('tr-role-title').value = state.selectedCandidate.currentTitle;
+      }
+      el('tr-date').value = new Date().toISOString().slice(0, 10);
+      el('transfer-modal').showModal();
+    });
+    el('transfer-form').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (!state.selectedCandidate) return;
+      el('transfer-form-error').hidden = true;
+      var payload = {
+        departmentCode: el('tr-department').value,
+        roleTitle: el('tr-role-title').value.trim() || null,
+        effectiveDate: el('tr-date').value || null,
+        notes: el('tr-notes').value.trim() || null
+      };
+      try {
+        await apiFetch('/api/v1/candidates/' + state.selectedCandidate.id + '/department-transfers', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+        el('transfer-modal').close();
+        showToast('Department transfer recorded.', 'success');
+        await openCandidateDetails(state.selectedCandidate.id, state.selectedCandidate.archived);
+      } catch (err) {
+        el('transfer-form-error').textContent = err.message;
+        el('transfer-form-error').hidden = false;
+      }
+    });
+
+    // CSV modal
+    el('open-csv-btn').addEventListener('click', function () {
+      stopCsvPolling();
+      state.csvFile = null;
+      el('csv-file-input').value = '';
+      el('csv-selected-name').textContent = '';
+      el('csv-error').hidden = true;
+      el('csv-job-status').hidden = true;
+      el('csv-errors-wrap').hidden = true;
+      el('csv-upload-btn').disabled = true;
+      el('csv-modal').showModal();
+    });
+    el('csv-file-input').addEventListener('change', function (e) {
+      var file = e.target.files[0];
+      state.csvFile = file || null;
+      el('csv-selected-name').textContent = file ? (file.name + ' (' + Math.ceil(file.size / 1024) + ' KB)') : '';
+      el('csv-upload-btn').disabled = !file;
+      el('csv-error').hidden = true;
+    });
+    el('download-sample-csv-btn').addEventListener('click', function () {
+      var sample = [
+        'firstName,lastName,email,yearsExperience,currentTitle,currentCompany,status,currentDepartmentCode,skills',
+        'Siddharth,Joshi,siddharth.joshi@example.com,6.0,Staff SRE,CloudScale,NEW,PLATFORM,Linux;Kubernetes;Go',
+        'Kavya,Reddy,kavya.reddy@example.com,4.5,Product Engineer,WebLabs,SCREENING,PRODUCT,React;TypeScript;Java'
+      ].join('\n');
+      var blob = new Blob([sample], { type: 'text/csv;charset=utf-8;' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'sample-candidates.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+    el('csv-upload-btn').addEventListener('click', async function () {
+      if (!state.csvFile) return;
+      el('csv-error').hidden = true;
+      el('csv-errors-wrap').hidden = true;
+      el('csv-upload-btn').disabled = true;
+      try {
+        var fd = new FormData();
+        fd.append('file', state.csvFile);
+        var job = await apiFetch('/api/v1/candidates/imports', {
+          method: 'POST',
+          body: fd
+        });
+        el('csv-job-status').hidden = false;
+        pollImportJob(job.id);
+      } catch (err) {
+        if (err.message !== 'Unauthorized') {
+          el('csv-error').textContent = err.message;
+          el('csv-error').hidden = false;
+        }
+        el('csv-upload-btn').disabled = false;
+      }
+    });
+
+    // Generic dialog close buttons
+    document.querySelectorAll('[data-close-dialog]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var id = btn.getAttribute('data-close-dialog');
+        if (id === 'csv-modal') stopCsvPolling();
+        var dlg = el(id);
+        if (dlg && dlg.open) dlg.close();
+      });
+    });
+  }
+
+  /* ---------------- BOOT ---------------- */
+  bindEvents();
+  if (restoreSession()) {
+    showDirectoryView();
+    Promise.all([loadDepartments(), loadCandidates()]);
+  } else {
+    showLoginView();
+  }
+})();
